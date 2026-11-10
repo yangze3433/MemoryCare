@@ -1,0 +1,45 @@
+name: Windows build and tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Windows build and tests
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build both editions
+        run: |
+          ./build.ps1
+          ./Extreme/build-preview.ps1 -ForRelease
+      - name: Run restricted regressions
+        run: ./scripts/Test.ps1
+      - name: Package binaries
+        run: ./scripts/Package.ps1
+      - name: Upload build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: MemoryCare-Windows-x64
+          path: artifacts/MemoryCare-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-reports
+          path: artifacts/tests-*/
+          retention-days: 14
