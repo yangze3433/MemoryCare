@@ -2,10 +2,24 @@ using System;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Xml.Linq;
 
 namespace MemoryCare.Extreme {
     public static class RecoveryAccess {
+        static readonly XNamespace TaskSchema="http://schemas.microsoft.com/windows/2004/02/mit/task";
+
+        public static string TaskPrincipalAccount(XElement task) {
+            var principal=task.Elements(TaskSchema+"Principals").Elements(TaskSchema+"Principal").Single();
+            return (string)principal.Element(TaskSchema+"UserId");
+        }
+        public static bool HasUserLogonTrigger(XElement task,string expectedSid) {
+            var triggers=task.Elements(TaskSchema+"Triggers").Elements(TaskSchema+"LogonTrigger");
+            // Task Scheduler enables triggers by default when Enabled is absent from the definition.
+            return triggers.Any(t=>((bool?)t.Element(TaskSchema+"Enabled")??true)
+                &&TaskAccountMatches((string)t.Element(TaskSchema+"UserId"),expectedSid));
+        }
         public static bool TaskAccountMatches(string account,string expectedSid){
             try{
                 SecurityIdentifier actual;

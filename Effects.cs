@@ -30,7 +30,7 @@ namespace MemoryCare {
         internal CleanupEffect(MemorySnapshot before,MemorySnapshot after,IEnumerable<StageResult> results,bool automatic,DateTime utc){
             if(!EffectPoint.Valid(before)||!EffectPoint.Valid(after))throw new ArgumentException("观察所需的内存快照无效。");
             CreatedUtc=utc;Automatic=automatic;Before=new EffectPoint(before,0);After=new EffectPoint(after,0);Samples.Add(After);
-            stages=results.Select(r=>new StageResult {Index=r.Index,State=r.State,ElapsedMs=r.ElapsedMs}).ToArray();
+            stages=results.Select(r=>new StageResult {Index=r.Index,Name=r.Name,State=r.State,ElapsedMs=r.ElapsedMs}).ToArray();
             State=stages.Any(r=>r.State==StageState.Completed)?EffectState.Observing:EffectState.NoCompletedRequest;Reason=State==EffectState.Observing?"正在观察清理后 60 秒内的内存变化":"没有完成的清理请求，不生成效果结论";
             if(before.Total!=after.Total)Interrupt("物理内存容量发生变化，不能按同一基准比较");
         }
@@ -50,7 +50,7 @@ namespace MemoryCare {
             if(State==EffectState.Completed){double gain=(double)After.Available-Before.Available;double remaining=(double)Samples[Samples.Count-1].Available-Before.Available;if(gain>=64*1048576&&remaining<=gain*0.25)return "即时增加的可用内存已大部分回落；暂不建议仅凭数字重复清理。"+note;}
             return Reason+"。"+note;
         }
-        internal XDocument Export(){return new XDocument(new XElement("MemoryCareObservation",new XAttribute("version",1),new XAttribute("createdUtc",CreatedUtc.ToString("o")),new XAttribute("automatic",Automatic),new XAttribute("state",State),new XElement("Interpretation",Summary()),Before.Xml("Before"),After.Xml("ImmediateAfter"),new XElement("Stages",stages.Select(r=>new XElement("Stage",new XAttribute("index",r.Index),new XAttribute("state",r.State),new XAttribute("milliseconds",r.ElapsedMs)))),new XElement("Samples",Samples.Select(p=>p.Xml("Sample")))));}
+        internal XDocument Export(){return new XDocument(new XElement("MemoryCareObservation",new XAttribute("version",1),new XAttribute("createdUtc",CreatedUtc.ToString("o")),new XAttribute("automatic",Automatic),new XAttribute("state",State),new XElement("Interpretation",Summary()),Before.Xml("Before"),After.Xml("ImmediateAfter"),new XElement("Stages",stages.Select(r=>new XElement("Stage",new XAttribute("index",r.Index),r.Name==null?null:new XAttribute("name",r.Name),new XAttribute("state",r.State),new XAttribute("milliseconds",r.ElapsedMs)))),new XElement("Samples",Samples.Select(p=>p.Xml("Sample")))));}
         public override string ToString(){return CreatedUtc.ToLocalTime().ToString("HH:mm:ss")+" · "+(Automatic?"自动清理":"手动清理");}
     }
 }

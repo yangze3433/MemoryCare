@@ -66,7 +66,29 @@ namespace MemoryCare {
             var intact=p.StandardOutput.ReadLineAsync();Check(name+" memory integrity",intact.Wait(8000)&&intact.Result=="INTACT");
             p.StandardInput.Close();Check(name+" exits normally",p.WaitForExit(8000)&&p.ExitCode==0);p.Dispose();
         }
+        [DllImport("advapi32.dll",SetLastError=true)]
+        static extern bool PrivilegeCheck(IntPtr token,ref PrivilegeSet required,[MarshalAs(UnmanagedType.Bool)] out bool enabled);
+        [StructLayout(LayoutKind.Sequential)]
+        struct PrivilegeSet {internal uint Count,Control;internal Native.Luid Id;internal uint Attributes;}
+        static bool IsEnabled(IntPtr token,Native.Luid id) {
+            var required=new PrivilegeSet {Count=1,Id=id};bool enabled;
+            Native.Check(PrivilegeCheck(token,ref required,out enabled));return enabled;
+        }
+        static void CheckPrivilegeScope() {
+            // This only changes the probe's own token. No working-set operation is executed.
+            const string name="SeIncreaseWorkingSetPrivilege";
+            using(var process=Process.GetCurrentProcess()) {
+                IntPtr token;Native.Check(Native.OpenProcessToken(process.Handle,8,out token));
+                try {
+                    Native.Luid id;Native.Check(Native.LookupPrivilegeValue(null,name,out id));
+                    bool before=IsEnabled(token,id);
+                    using(var scope=new Native.PrivilegeScope(name))Check("Scoped working-set privilege is enabled inside the probe",IsEnabled(token,id));
+                    Check("Scope restores the probe's previous token state",IsEnabled(token,id)==before);
+                }finally{Native.CloseHandle(token);}
+            }
+        }
         static void SafeTests() {
+            CheckPrivilegeScope();
             Check("Native ABI: combine and privilege structs",Marshal.SizeOf(typeof(Native.Combine))==24 && Marshal.SizeOf(typeof(Native.Privileges))==16);
             var m=new Native.MemoryStatus {Length=(uint)Marshal.SizeOf(typeof(Native.MemoryStatus))};Check("Read-only memory query",Native.GlobalMemoryStatusEx(ref m)&&m.Total>m.Available);
             for(int i=0;i<7;i++) {

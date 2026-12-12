@@ -9,6 +9,7 @@ namespace MemoryCare {
     internal enum StageState { Waiting, Running, Completed, Skipped, Failed, Cancelled }
     internal sealed class StageResult {
         internal int Index;
+        internal string Name;
         internal StageState State;
         internal string Message;
         internal long ElapsedMs;

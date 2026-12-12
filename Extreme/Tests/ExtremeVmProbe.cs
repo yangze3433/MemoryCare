@@ -65,8 +65,8 @@ internal static class ExtremeVmProbe {
                     var journal=new JournalStore(RecoverySetup.JournalPath((string)ready.Attribute("id")),RecoverySetup.CreateSecureFile);
                     while(maintenanceWait.Elapsed<TimeSpan.FromSeconds(110)) {
                         ModeSession snapshot;using(journal.Lock())snapshot=journal.Load();if(snapshot.Phase!=ModePhase.Active)break;
-                        bool recorded=snapshot.Changes.Count(c=>c.Kind==ChangeKind.StopService&&c.Key==VmFixtureChecks.Worker&&c.State==ChangeState.Applied)>=2&&snapshot.Changes.Count(c=>c.Kind==ChangeKind.CloseApplication&&c.ExpectedImage.Equals(VmFixtureChecks.ClosedImage,StringComparison.OrdinalIgnoreCase)&&c.State==ChangeState.Applied)>=2;
-                        if(recorded&&(bool)VmFixtureChecks.Observe(baseline,true,false).Attribute("passed")){maintained=true;break;}Thread.Sleep(2000);
+                        bool recorded=snapshot.Changes.Count(c=>c.Kind==ChangeKind.StopService&&c.Key==VmFixtureChecks.Worker&&c.State==ChangeState.Applied)>=2&&snapshot.Changes.Count(c=>c.Kind==ChangeKind.CloseApplication&&c.ExpectedImage.Equals(VmFixtureChecks.ClosedImage,StringComparison.OrdinalIgnoreCase))==1;
+                        if(recorded&&(bool)VmFixtureChecks.Observe(baseline,true,false,true).Attribute("passed")){maintained=true;break;}Thread.Sleep(2000);
                     }
                     new XDocument(new XElement("Maintenance",new XAttribute("passed",maintained),new XAttribute("seconds",maintenanceWait.Elapsed.TotalSeconds))).Save(FileAt(root,"maintenance.xml"));
                 }
@@ -235,7 +235,7 @@ internal static class ExtremeVmProbe {
             results.Add(bootEvidence);
         }
         var during=XDocument.Load(FileAt(root,"during-mode.xml")).Root;results.Add(new XElement(during));ok&=(bool)during.Attribute("passed");
-        var fixtures=VmFixtureChecks.Observe(baseline,false,reboot);results.Add(fixtures);ok&=(bool)fixtures.Attribute("passed");
+        var fixtures=VmFixtureChecks.Observe(baseline,false,reboot,scenario=="maintenance");results.Add(fixtures);ok&=(bool)fixtures.Attribute("passed");
         var network=VmFixtureChecks.Network((string)baseline.Element("Network").Attribute("uri"));results.Add(network);ok&=(bool)network.Attribute("dns")&&(bool)network.Attribute("https");
         if((string)baseline.Attribute("scenario")=="maintenance"){var maintenance=XDocument.Load(FileAt(root,"maintenance.xml")).Root;results.Add(new XElement(maintenance));ok&=(bool)maintenance.Attribute("passed");}
         var backend=new WindowsExtremeBackend(session,new ExtremeOptions(),()=>false);

@@ -26,6 +26,11 @@ namespace MemoryCare.Extreme {
         public ExtremeOptions Copy() {var copy=new ExtremeOptions {UserSid=UserSid,Session=Session,OwnerPid=OwnerPid,GuardPid=GuardPid,CloseExplorer=CloseExplorer,ForceApplications=ForceApplications,StopOptionalServices=StopOptionalServices};foreach(string image in WhiteImages)copy.WhiteImages.Add(image);foreach(string service in WhiteServices)copy.WhiteServices.Add(service);foreach(string service in ApprovedServices)copy.ApprovedServices.Add(service);return copy;}
     }
     public static class ExtremePolicy {
+        static readonly string ShellImage=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
+        public static bool IsSystemExplorer(ProcessRecord process) {
+            return process.Verified && string.Equals(process.Image,ShellImage,StringComparison.OrdinalIgnoreCase)
+                && process.Name.Equals("explorer.exe",StringComparison.OrdinalIgnoreCase);
+        }
         public static bool SameServiceImage(string expected,string current,bool allowLegacy) {return string.IsNullOrEmpty(expected)?allowLegacy:!string.IsNullOrEmpty(current)&&Path.IsPathRooted(expected)&&expected.Equals(current,StringComparison.OrdinalIgnoreCase);}
         public sealed class DefaultGroup {
             public string Title,Description;
@@ -37,11 +42,12 @@ namespace MemoryCare.Extreme {
         public static DefaultGroup[] DefaultWhitelist() {return new[]{
             new DefaultGroup {Title="系统基础运行",Description="登录、会话、系统调度与核心服务",Processes=new[]{"System","smss.exe","csrss.exe","wininit.exe","winlogon.exe","services.exe","lsass.exe","dwm.exe"},Services=new[]{"RpcSs","RpcEptMapper","DcomLaunch","EventLog","Power","PlugPlay","ProfSvc"}},
             new DefaultGroup {Title="网络与当前连接",Description="有线 / 无线网络、DNS、代理与当前连接组件",Processes=new[]{"suservice.exe","8021x.exe","clash-verge.exe","mihomo.exe","anydesk.exe"},Services=new[]{"Dhcp","Dnscache","Nsi","WlanSvc","Wcmsvc","RasMan","BFE"}},
-            new DefaultGroup {Title="声音与输入设备",Description="声音、键鼠、输入法及已识别的音频 / 外设组件",Processes=new[]{"ctfmon.exe","TextInputHost.exe","tabtip.exe","chsime.exe"},Services=new[]{"Audiosrv","AudioEndpointBuilder","MMCSS","hidserv","TextInputManagementService","PlugPlay"}},
+            new DefaultGroup {Title="声音与外设",Description="声音、键鼠及已识别的音频 / 外设组件",Processes=new[]{"audiodg.exe"},Services=new[]{"Audiosrv","AudioEndpointBuilder","MMCSS","hidserv","PlugPlay"}},
+            new DefaultGroup {Title="输入法（始终保留）",Description="中文输入、候选词窗口、输入服务及其子进程",Processes=InputProcesses.OrderBy(name=>name).ToArray(),Services=new[]{"TextInputManagementService","TabletInputService"}},
             new DefaultGroup {Title="系统安全",Description="防火墙、系统防护、凭据和已识别的安全软件",Processes=new[]{"MsMpEng.exe","SecurityHealthService.exe","avp.exe","hipsdaemon.exe"},Services=new[]{"WinDefend","WdNisSvc","MpsSvc","SecurityHealthService","CryptSvc","KeyIso"}},
             new DefaultGroup {Title="退出与故障恢复",Description="工具自身、独立守护以及启动 / 登录恢复所需组件",Processes=new[]{"MemoryCare.exe","MemoryCare.Recovery.exe"},Services=new[]{"Schedule","Winmgmt","Appinfo","UserManager","LSM"}}
         };}
-        public static bool IsDefaultProtectedProcess(string name,string image) {return CoreProcesses.Contains(name)||NetworkProcesses.Contains(name)||IsSecurityOrConnectionProcess(name)||HasProtectedRole(name,image);}
+        public static bool IsDefaultProtectedProcess(string name,string image) {return CoreProcesses.Contains(name)||InputProcesses.Contains(name)||NetworkProcesses.Contains(name)||IsSecurityOrConnectionProcess(name)||HasProtectedRole(name,image);}
         // These components often have no SCM dependency on the app/game using them.
         // A match only retains work; it never grants permission to terminate a process.
         public static bool HasProtectedRole(string name,string image) {
@@ -69,7 +75,8 @@ namespace MemoryCare.Extreme {
             if(names.Any(name=>string.IsNullOrWhiteSpace(name)||name.Length>256||name[0]=='+'||name.Any(c=>char.IsControl(c)||c=='\\'||c=='/')))return false;
             dependencies=names.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();return true;
         }
-        static readonly HashSet<string> CoreProcesses=new HashSet<string>(("system;registry;system idle process;smss.exe;csrss.exe;wininit.exe;winlogon.exe;services.exe;lsass.exe;svchost.exe;dwm.exe;fontdrvhost.exe;sihost.exe;ctfmon.exe;textinputhost.exe;tabtip.exe;chsime.exe;wudfhost.exe;securityhealthservice.exe;securityhealthsystray.exe;msmpeng.exe;memorycare.exe;memorycare.recovery.exe").Split(';'),StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> InputProcesses=new HashSet<string>(new[]{"ctfmon.exe","TextInputHost.exe","tabtip.exe","ChsIME.exe"},StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> CoreProcesses=new HashSet<string>(("system;registry;system idle process;smss.exe;csrss.exe;wininit.exe;winlogon.exe;services.exe;lsass.exe;svchost.exe;dwm.exe;audiodg.exe;fontdrvhost.exe;sihost.exe;ctfmon.exe;textinputhost.exe;tabtip.exe;chsime.exe;wudfhost.exe;securityhealthservice.exe;securityhealthsystray.exe;msmpeng.exe;memorycare.exe;memorycare.recovery.exe").Split(';'),StringComparer.OrdinalIgnoreCase);
         static readonly HashSet<string> NetworkProcesses=new HashSet<string>(("suservice.exe;8021x.exe;clash-verge.exe;clash verge.exe;clash-verge-service.exe;clash-core-service.exe;clash.exe;clash-meta.exe;mihomo.exe;networktunnel_proxy.exe;rvcontrolsvc.exe;leigod.exe;leishensdk.exe;leigod_launcher.exe;firefly.exe;fireflycore.exe;fireflyhelperservice.exe;anydesk.exe").Split(';'),StringComparer.OrdinalIgnoreCase);
         static readonly HashSet<string> CoreServices=new HashSet<string>(("RpcSs;RpcEptMapper;DcomLaunch;EventLog;Power;PlugPlay;SamSs;LSM;ProfSvc;UserManager;BrokerInfrastructure;CoreMessagingRegistrar;StateRepository;SystemEventsBroker;Winmgmt;Schedule;Appinfo;Audiosrv;AudioEndpointBuilder;MMCSS;hidserv;TextInputManagementService;TabletInputService;Dhcp;Dnscache;Nsi;Wcmsvc;WlanSvc;NlaSvc;netprofm;Netman;Netlogon;LanmanWorkstation;LanmanServer;WinHttpAutoProxySvc;iphlpsvc;IKEEXT;PolicyAgent;RasMan;SstpSvc;WwanSvc;RmSvc;EapHost;lmhosts;NcbService;BFE;MpsSvc;WinDefend;WdNisSvc;wscsvc;SecurityHealthService;Sense;SgrmBroker;StorSvc;BthServ;BthAvctpSvc;BthHFSrv;BTAGService;AvctpSvc;RJSuService;clash_verge_service;RvControlSvc;fireflyHelperService;AnyDesk").Split(';'),StringComparer.OrdinalIgnoreCase);
         public static bool IsCoreService(string name) {
@@ -79,8 +86,9 @@ namespace MemoryCare.Extreme {
             string lower=name.ToLowerInvariant();
             return new[]{"vmic","bluetoothuserservice_","webthreatdef","wdnissvc","defender","huorong","hips","avast","avp","eset","sophos","crowdstrike","forti","wireguard","openvpn","tailscale","zerotier"}.Any(x=>lower.StartsWith(x));
         }
-        public static HashSet<int> WhiteProcessClosure(IEnumerable<ProcessRecord> records,ExtremeOptions options) {
-            var all=records.ToArray();var kept=new HashSet<int>(all.Where(p=>p.Pid==options.OwnerPid||p.Pid==options.GuardPid||options.WhiteImages.Contains(p.Image)||NetworkProcesses.Contains(p.Name)||IsSecurityOrConnectionProcess(p.Name)||HasProtectedRole(p.Name,p.Image)).Select(p=>p.Pid));
+        public static HashSet<int> WhiteProcessClosure(IEnumerable<ProcessRecord> records,ExtremeOptions options,IEnumerable<int> protectedRoots=null) {
+            var all=records.ToArray();var kept=new HashSet<int>(all.Where(p=>p.Pid==options.OwnerPid||p.Pid==options.GuardPid||options.WhiteImages.Contains(p.Image)||InputProcesses.Contains(p.Name)||NetworkProcesses.Contains(p.Name)||IsSecurityOrConnectionProcess(p.Name)||HasProtectedRole(p.Name,p.Image)).Select(p=>p.Pid));
+            if(protectedRoots!=null)kept.UnionWith(protectedRoots);
             // Explorer is a general desktop launcher, not an application subprocess boundary.
             var launchers=new HashSet<int>(all.Where(p=>p.Name.Equals("explorer.exe",StringComparison.OrdinalIgnoreCase)).Select(p=>p.Pid));
             bool added;do {added=false;foreach(var p in all)if(kept.Contains(p.ParentPid)&&!launchers.Contains(p.ParentPid)&&kept.Add(p.Pid))added=true;}while(added);
@@ -93,9 +101,13 @@ namespace MemoryCare.Extreme {
             if(!process.Verified||process.Pid<=4||process.Critical||process.Protected)return "关键、受保护或身份无法核实";
             if(process.Session!=options.Session||!process.Sid.Equals(options.UserSid,StringComparison.OrdinalIgnoreCase))return "其他会话或系统账户";
             if(process.ServiceHost)return "服务进程由服务控制器处理，不直接强杀";
+            if(InputProcesses.Contains(process.Name))return "输入法默认保护，保持中文输入可用";
             if(CoreProcesses.Contains(process.Name))return "系统、显示、输入或恢复组件";
             if(whiteClosure.Contains(process.Pid))return "白名单、网络、音频、输入、安全组件或其子进程";
-            if(process.Name.Equals("explorer.exe",StringComparison.OrdinalIgnoreCase))return options.CloseExplorer?null:"保留桌面资源管理器";
+            if(process.Name.Equals("explorer.exe",StringComparison.OrdinalIgnoreCase)) {
+                if(!IsSystemExplorer(process))return "路径与系统资源管理器不符，保留";
+                return options.CloseExplorer?null:"保留桌面资源管理器";
+            }
             if(string.IsNullOrEmpty(process.Image)||!Path.IsPathRooted(process.Image))return "程序路径无法核实";
             string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\')+"\\";
             if(process.Image.StartsWith(windows,StringComparison.OrdinalIgnoreCase))return "未验证可关闭的 Windows 组件";

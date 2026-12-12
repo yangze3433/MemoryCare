@@ -28,7 +28,12 @@ jobs:
       - name: Run restricted regressions
         run: ./scripts/Test.ps1
       - name: Package binaries
-        run: ./scripts/Package.ps1
+        env:
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          dotnet tool install wix --version 5.0.2 --tool-path ./artifacts/wix
+          if ($LASTEXITCODE -ne 0) { throw 'WiX install failed.' }
+          ./scripts/Package.ps1 -WixPath (Join-Path $PWD 'artifacts\wix\wix.exe')
       - name: Upload build
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

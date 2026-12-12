@@ -10,17 +10,24 @@ namespace MemoryCare.Extreme {
         readonly ManualResetEvent stopMaintenance=new ManualResetEvent(false);
         Thread maintenanceThread;
         public string SessionId {get;private set;}
+        public bool HasSession {get {return store!=null&&engine!=null;}}
         public bool Active {get {if(store==null)return false;try{using(store.Lock())return store.Load().Phase==ModePhase.Active;}catch{return true;}}}
         public bool Pending {get {if(store==null)return false;try{using(store.Lock())return store.Load().Phase!=ModePhase.Restored;}catch{return true;}}}
         public ModePhase? Phase {get {if(store==null)return null;using(store.Lock())return store.Load().Phase;}}
         public void RequestStop() {stopMaintenance.Set();}
         public static bool RecoverPending(Action<string> log) {
+            bool hadPending;
+            return RecoverPending(log,out hadPending);
+        }
+        public static bool RecoverPending(Action<string> log,out bool hadPending) {
+            hadPending=false;
             if(!ExtremeWindows.IsAdmin)throw new InvalidOperationException("恢复系统变更需要管理员权限。");
             bool complete=true;string sid=ExtremeWindows.CurrentSid;int currentSession=Process.GetCurrentProcess().SessionId;
             foreach(string path in RecoverySetup.Journals()) {
                 var pending=new JournalStore(path,RecoverySetup.CreateSecureFile);ModeSession session;
                 using(pending.Lock()) {
                     session=pending.Load();if(session.Phase==ModePhase.Restored)continue;
+                    hadPending=true;
                     if(session.UserSid!=sid){complete=false;log("其他账户尚有恢复记录，保留该账户的恢复入口。");continue;}
                     if(ExtremeWindows.Alive(session.OwnerPid,session.OwnerCreation)){complete=false;log("原极限模式主程序仍在运行，请从原窗口退出；不抢占运行中的会话。");continue;}
                     session.SessionId=currentSession;session.Phase=ModePhase.RestoreRequested;pending.Save(session);
@@ -36,7 +43,7 @@ namespace MemoryCare.Extreme {
         public void Enter(ExtremePlan plan,Action<string> log) {
             if(!ExtremeWindows.IsAdmin)throw new InvalidOperationException("极限模式需要管理员权限。");
             if(plan.BlockingReason!=null)throw new InvalidOperationException(plan.BlockingReason);
-            if(plan.Processes.Any(p=>p.Name.Equals("explorer.exe",StringComparison.OrdinalIgnoreCase)&&p.Session==plan.Options.Session&&p.Verified&&p.Sid!=plan.Options.UserSid))throw new InvalidOperationException("请使用当前桌面登录用户的管理员权限，不能跨账户关闭桌面。");
+            if(plan.Processes.Any(p=>ExtremePolicy.IsSystemExplorer(p)&&p.Session==plan.Options.Session&&p.Sid!=plan.Options.UserSid))throw new InvalidOperationException("请使用当前桌面登录用户的管理员权限，不能跨账户关闭桌面。");
             if(DateTime.UtcNow.ToFileTimeUtc()-plan.Session.CreatedUtc>TimeSpan.FromMinutes(2).Ticks)throw new InvalidOperationException("计划已过期，请重新扫描。");
             try {
                 using(RecoverySetup.LockSetup()) {
@@ -55,10 +62,13 @@ namespace MemoryCare.Extreme {
                 }
                 plan.Options.GuardPid=session.GuardPid;
                 var backend=new WindowsExtremeBackend(session,plan.Options,()=>RecoverySetup.TasksReady(helper,session.UserSid),()=>RecoverySetup.RunDesktopRecovery(session.UserSid,session.SessionId));engine=new ExtremeEngine(store,backend);engine.Activate();
+                int completed=0;
                 foreach(var change in session.Changes) {
                     if(stopMaintenance.WaitOne(0))throw new OperationCanceledException("已取消进入极限模式，正在恢复已记录的变更。");
-                    log("准备执行："+change.Kind+" / "+change.Key);engine.Apply(change.Id);
-                    using(store.Lock()) {var current=store.Load();var result=current.Changes.Single(c=>c.Id==change.Id);log(result.State+"："+change.Kind+" / "+change.Key+(result.Error.Length>0?" / "+result.Error:""));}
+                    string target=change.Kind==ChangeKind.CloseApplication?Path.GetFileName(change.ExpectedImage)+"（PID "+change.Key+"）":change.Kind+" / "+change.Key;
+                    string progress="["+(completed+1)+" / "+session.Changes.Count+"] ";
+                    log(progress+"正在处理："+target);engine.Apply(change.Id);completed++;
+                    using(store.Lock()) {var current=store.Load();var result=current.Changes.Single(c=>c.Id==change.Id);log(progress+(result.State==ChangeState.CloseRequested?"已请求退出，进程仍在运行":result.State.ToString())+"："+target+(result.Error.Length>0?" / "+result.Error:""));}
                 }
                 if(stopMaintenance.WaitOne(0))throw new OperationCanceledException("已取消进入极限模式，正在恢复已记录的变更。");
                 log("极限模式已进入。正常应用退出后保持关闭；退出模式时恢复系统、服务和桌面。");
@@ -69,7 +79,7 @@ namespace MemoryCare.Extreme {
             }
         }
         public bool Exit(Action<string> log) {
-            if(store==null)return true;
+            if(!HasSession)throw new InvalidOperationException("尚未建立可核验的会话，请检查历史恢复记录。");
             stopMaintenance.Set();
             engine.RequestRestore();log("已请求退出，正在核实系统、服务和桌面恢复。");
             bool complete=engine.Recover(RecoveryScope.InteractiveUser);

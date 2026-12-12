@@ -36,7 +36,7 @@ namespace MemoryCare {
         }
         public void Dispose(){if(disposed)return;disposed=true;Images.Dispose();foreach(var bitmap in owned)bitmap.Dispose();owned.Clear();}
     }
-    internal sealed class ApplicationPicker : Form {
+    internal sealed class ApplicationPicker : WorkspaceWindow {
         readonly ListView applications=new ListView();
         readonly TextBox search=new TextBox();
         readonly Label summary=new Label();
@@ -52,7 +52,7 @@ namespace MemoryCare {
             var known=new HashSet<string>(existing,StringComparer.OrdinalIgnoreCase);
             choices=source.Where(c=>ApplicationChoice.LocalExecutable(c.Path)&&!known.Contains(c.Path)).GroupBy(c=>c.Path,StringComparer.OrdinalIgnoreCase).Select(g=>g.First()).OrderBy(c=>c.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
             var root=new TableLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=5};root.RowStyles.Add(new RowStyle(SizeType.Absolute,50));root.RowStyles.Add(new RowStyle(SizeType.Absolute,42));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,34));root.RowStyles.Add(new RowStyle(SizeType.Absolute,46));Controls.Add(root);
-            root.Controls.Add(new Label {Text="勾选多个应用，再一次添加\r\n也支持 Ctrl / Shift 多选；默认保护的基础组件无需重复添加。",Dock=DockStyle.Fill,ForeColor=Color.FromArgb(50,62,80)},0,0);
+            root.Controls.Add(new Label {Text="勾选要保留的应用，支持多选。",Dock=DockStyle.Fill,ForeColor=Color.FromArgb(50,62,80)},0,0);
             var bar=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=3};bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,70));bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,150));root.Controls.Add(bar,0,1);
             bar.Controls.Add(new Label {Text="搜索应用",AutoSize=true,Padding=new Padding(0,7,0,0)},0,0);search.Dock=DockStyle.Fill;search.Margin=new Padding(0,2,12,2);search.AccessibleName="搜索可选应用";bar.Controls.Add(search,1,0);
             var selectAll=new Button {Text="全选当前结果",Dock=DockStyle.Fill};selectAll.Click+=delegate {rebuilding=true;foreach(ListViewItem item in applications.Items){item.Checked=true;checkedPaths.Add(((ApplicationChoice)item.Tag).Path);}rebuilding=false;UpdateCount();};bar.Controls.Add(selectAll,2,0);
@@ -67,7 +67,7 @@ namespace MemoryCare {
         void Render() {
             rebuilding=true;applications.BeginUpdate();try{applications.Items.Clear();string query=search.Text.Trim();foreach(var choice in choices.Where(c=>query.Length==0||c.Name.IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0||c.Path.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0)){var item=new ListViewItem(choice.Name,icons.Key(choice.Path)){Tag=choice,ToolTipText=choice.Path,Checked=checkedPaths.Contains(choice.Path)};applications.Items.Add(item);}}finally{applications.EndUpdate();rebuilding=false;}UpdateCount();
         }
-        void UpdateCount(){int count=SelectedPaths.Length;add.Text="添加选中的 "+count+" 项";add.Enabled=count>0;add.BackColor=count>0?Color.FromArgb(0,103,192):Color.FromArgb(225,230,236);add.ForeColor=count>0?Color.White:Color.DimGray;summary.Text=applications.Items.Count==0?"没有匹配的运行应用。可返回后用“浏览程序”批量选择本地 EXE。":"已选择 "+count+" 项 · 当前显示 "+applications.Items.Count+" / "+choices.Length+" 个应用 · 搜索不会清空已勾选项";}
+        void UpdateCount(){int count=SelectedPaths.Length;add.Text="添加选中的 "+count+" 项";add.Enabled=count>0;add.BackColor=count>0?Color.FromArgb(0,103,192):Color.FromArgb(225,230,236);add.ForeColor=count>0?Color.White:Color.DimGray;summary.Text=applications.Items.Count==0?"没有匹配的应用，可返回后浏览本地 EXE。":"显示 "+applications.Items.Count+" / "+choices.Length+" 个应用";}
         internal void RenderPreview(string path){Show();PerformLayout();Application.DoEvents();using(var bitmap=new Bitmap(Width,Height)){DrawToBitmap(bitmap,new Rectangle(0,0,Width,Height));bitmap.Save(path);}Close();}
     }
 }

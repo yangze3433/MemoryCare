@@ -4,9 +4,9 @@ using System.Windows.Forms;
 using System.Threading.Tasks;
 
 namespace MemoryCare.Extreme {
-    internal sealed class ExtremeRiskDialog : Form {
+    internal sealed class ExtremeRiskDialog : MemoryCare.WorkspaceWindow {
         internal const string ConfirmText="已了解风险，打开极限模式";
-        internal const string Body="执行极限模式可能产生以下影响：\r\n\r\n• 关闭应用：非白名单应用可能被关闭，请先保存工作；若允许强制结束，未保存内容可能丢失。\r\n\r\n• 影响部分功能：按你的选择临时停止可选服务后，相关软件功能可能暂时不可用。\r\n\r\n• 暂时隐藏桌面：若选择关闭资源管理器，桌面、任务栏和文件窗口可能暂时消失。\r\n\r\n• 恢复存在限制：退出时会尝试恢复系统设置、服务和桌面，但可能延迟或失败；已关闭的普通应用不会自动重开。\r\n\r\n系统保护和独立恢复机制不能保证任何情况下都无风险，极限模式也不保证提速或提高游戏帧率。\r\n\r\n本次确认只打开极限模式窗口，不会立即执行任何优化。";
+        internal const string Body="执行极限模式可能产生以下影响：\r\n\r\n• 关闭应用：只尝试关闭计划中的可见应用，手动重开的程序保留。本次若允许强制结束，未保存内容可能丢失。\r\n\r\n• 影响部分功能：按你的选择临时停止可选服务后，相关软件功能可能暂时不可用。\r\n\r\n• 暂时隐藏桌面：若选择关闭资源管理器，桌面、任务栏和文件窗口可能暂时消失。\r\n\r\n• 恢复存在限制：退出时会尝试恢复系统设置、服务和桌面，但可能延迟或失败；已关闭的普通应用不会自动重开。\r\n\r\n系统保护和独立恢复机制不能保证任何情况下都无风险，极限模式也不保证提速或提高游戏帧率。\r\n\r\n本次确认只打开极限模式窗口，不会立即执行任何优化。";
         internal bool Approved {get;private set;}
         internal ExtremeRiskDialog(Func<Task> recover=null){
             SuspendLayout();Text="极限模式风险提示";AccessibleName=Text;Font=new Font("Microsoft YaHei UI",10F);BackColor=Color.White;ClientSize=new Size(650,535);MinimumSize=new Size(580,500);FormBorderStyle=FormBorderStyle.FixedDialog;MinimizeBox=MaximizeBox=false;ShowInTaskbar=false;StartPosition=FormStartPosition.CenterParent;AutoScaleMode=AutoScaleMode.None;

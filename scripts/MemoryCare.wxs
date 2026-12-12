@@ -1,0 +1,24 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="MemoryCare" Manufacturer="MemoryCare" Version="2.0.1" Language="1033"
+           UpgradeCode="{A6B8E725-2FBD-4E9F-9ECB-A5360E3E57DC}" Scope="perMachine" InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of MemoryCare is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="MemoryCareFolder" Name="MemoryCare">
+        <Component Id="Ordinary" Guid="{D1F58BA3-C977-4E5B-B581-0B4258C3E532}" Bitness="always64">
+          <File Id="OrdinaryExe" Source="MemoryCare.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="Full" Guid="{55BFB8BC-C96D-40DB-B219-1AA54D554425}" Bitness="always64">
+          <File Id="FullExe" Source="MemoryCare.Extreme.exe" KeyPath="yes">
+            <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="MemoryCare" WorkingDirectory="MemoryCareFolder" Advertise="yes" />
+          </File>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="MemoryCare" Title="MemoryCare" Level="1">
+      <ComponentRef Id="Ordinary" />
+      <ComponentRef Id="Full" />
+    </Feature>
+  </Package>
+</Wix>
