@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 私密报告安全问题
+    url: https://github.com/yangze3433/MemoryCare/security/advisories/new
+    about: 涉及权限、安装包或敏感数据时，请使用私密报告。
+  - name: 使用指南与常见问题
+    url: https://github.com/yangze3433/MemoryCare/blob/main/docs/usage.md
+    about: 了解安装、白名单、自动清理条件和恢复流程。

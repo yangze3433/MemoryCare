@@ -1,0 +1,24 @@
+name: 功能建议
+description: 描述使用场景、期望行为和需要保留的保护措施
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: situation
+    attributes:
+      label: 你想完成什么？
+      description: 请说明现有流程在哪一步遇到困难。
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 希望怎样操作？
+      description: 可以举一个具体例子，说明操作入口和预期结果。
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: 哪些行为需要避免？
+      description: 例如保持输入法可用、不影响前台应用或避免自动触发。请勿提交私人程序路径。

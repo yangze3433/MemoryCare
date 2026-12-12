@@ -34,7 +34,7 @@ namespace MemoryCare {
                 Directory.CreateDirectory(Path.GetDirectoryName(output));
                 SmartTests(Path.GetDirectoryName(output));PolicyTests(Path.GetDirectoryName(output));SafeTests();
                 if(full && failures==0) FullTests(Path.GetDirectoryName(output));
-                var report=new { TimestampUtc=DateTime.UtcNow.ToString("o"),Mode=full?"Windows Sandbox system-wide tests":"Restricted-process tests; NOT a Windows VM",ExecutableSha256=HashFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","MemoryCare.exe")),SystemWideOperationsExecuted=systemOperationsExecuted,Failures=failures,Results=Results };
+                var report=new { TimestampUtc=DateTime.UtcNow.ToString("o"),Mode=full?"Windows Sandbox system-wide tests":"Restricted-process tests; NOT a Windows VM",ExecutableSha256=HashFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","..","artifacts","bin","MemoryCare.exe")),SystemWideOperationsExecuted=systemOperationsExecuted,Failures=failures,Results=Results };
                 File.WriteAllText(output,Json.Serialize(report),Encoding.UTF8);
                 Console.WriteLine("Report: "+output+"; failures="+failures);
                 return failures==0?0:1;

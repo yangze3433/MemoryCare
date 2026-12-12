@@ -156,7 +156,10 @@ static class ApplicationCloseProbe {
                     for(int index=0;index<3;index++)children.Add(Launch("--fixture-child",args[1],args[2]));
                     while(children.Any(p=>!File.Exists(Path.Combine(args[1],p.Id+".ready")))&&clock.ElapsedMilliseconds<10000)Thread.Sleep(25);
                     if(children.Any(p=>!File.Exists(Path.Combine(args[1],p.Id+".ready"))))throw new InvalidOperationException("Child fixture not ready.");
-                    File.WriteAllLines(Path.Combine(args[1],"ready.txt"),new[]{Process.GetCurrentProcess().Id.ToString()}.Concat(children.Select(p=>p.Id.ToString())));
+                    // The observer treats the file's existence as the signal that all PIDs can be read.
+                    string ready=Path.Combine(args[1],"ready.txt");
+                    File.WriteAllLines(ready+".tmp",new[]{Process.GetCurrentProcess().Id.ToString()}.Concat(children.Select(p=>p.Id.ToString())));
+                    File.Move(ready+".tmp",ready);
                 }
                 Application.Run();return 0;
             } catch(Exception error) {File.WriteAllText(Path.Combine(args[1],"fixture-error-"+Process.GetCurrentProcess().Id+".txt"),error.ToString());return 1;}
