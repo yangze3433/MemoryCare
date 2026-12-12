@@ -12,7 +12,7 @@ internal static class ExtremeCoreTests {
     static int failures;static readonly List<string> report=new List<string>();
     static void Check(string name,bool ok) {report.Add((ok?"PASS ":"FAIL ")+name);Console.WriteLine(report[report.Count-1]);if(!ok)failures++;}
     sealed class Backend : IExtremeBackend {
-        public bool Ready=true,Owner=true,FailApply,FailVerify,CrashAfterMutation,SkipApply;
+        public bool Ready=true,Owner=true,FailApply,FailVerify,CrashAfterMutation,SkipApply,IgnoreClose;
         public int ApplyCount,RestoreCount;
         public JournalStore Store;
         public Action<Change> AfterRestore;
@@ -28,7 +28,7 @@ internal static class ExtremeCoreTests {
         public bool MatchesOriginal(Change change) {return change.Kind==ChangeKind.CloseApplication||Read(change)==change.Original;}
         public void Apply(Change change) {
             if(Store.Load().Changes.Single(c=>c.Id==change.Id).State!=ChangeState.Prepared)throw new Exception("Intent was not durable before mutation");
-            ApplyCount++;if(SkipApply)throw new ChangeSkippedException("Busy fixture; change was not made");if(change.Kind!=ChangeKind.CloseApplication)Write(change,change.Desired);
+            ApplyCount++;if(IgnoreClose)throw new ApplicationStillRunningException("Pending close fixture");if(SkipApply)throw new ChangeSkippedException("Busy fixture; change was not made");if(change.Kind!=ChangeKind.CloseApplication)Write(change,change.Desired);
             if(CrashAfterMutation){using(var self=Process.GetCurrentProcess())self.Kill();Thread.Sleep(Timeout.Infinite);}
             if(FailApply)throw new IOException("Injected failure after mutation");
         }
@@ -56,6 +56,22 @@ internal static class ExtremeCoreTests {
             if(missing)backend.Values["CloseExplorer:Explorer"]="Stopped";
             engine.RequestRestore();bool restored=engine.Recover(RecoveryScope.InteractiveUser);
             Check(missing?"A skipped desktop that later disappears is restored on exit":"A skipped but present desktop is left running without a restart",restored&&backend.Values["CloseExplorer:Explorer"]=="Running"&&backend.RestoreCount==(missing?1:0));
+        }
+        foreach(bool failVerify in new[]{false,true}){
+            var pending=Session();
+            var policy=new Change{Kind=ChangeKind.ShellRestartPolicy,Key="AutoRestartShell",Original="1",Desired="0"};
+            var desktop=new Change{Kind=ChangeKind.CloseExplorer,Key="Explorer",Original="Running",Desired="Stopped"};
+            pending.Changes.Add(policy);pending.Changes.Add(desktop);
+            var store=Store(directory,"busy-shell-"+failVerify,pending);
+            var backend=new Backend{Store=store};backend.Seed(policy);backend.Seed(desktop);
+            var engine=new ExtremeEngine(store,backend);engine.Activate();engine.Apply(policy.Id);
+            backend.SkipApply=true;backend.FailVerify=failVerify;bool failed=false;
+            try{engine.Apply(desktop.Id);}catch(InvalidOperationException){failed=true;}
+            var latest=store.Load();
+            Check("Skipped shell rolls its registry intent back immediately, verified="+!failVerify,
+                failed==failVerify&&backend.Values["ShellRestartPolicy:AutoRestartShell"]=="1"&&
+                latest.Changes[0].State==(failVerify?ChangeState.RetryRequired:ChangeState.Restored)&&
+                latest.Phase==(failVerify?ModePhase.RestoreRequested:ModePhase.Active));
         }
         var bootSession=Session();var shell=new Change{Kind=ChangeKind.CloseExplorer,Key="Explorer",Original="Running",Desired="Stopped"};bootSession.Changes.Add(shell);
         var bootStore=Store(directory,"skip-desktop-system",bootSession);var bootBackend=new Backend{Store=bootStore,SkipApply=true};bootBackend.Seed(shell);var bootEngine=new ExtremeEngine(bootStore,bootBackend);bootEngine.Activate();bootEngine.Apply(shell.Id);bootBackend.Values["CloseExplorer:Explorer"]="Stopped";bootEngine.RequestRestore();
@@ -119,7 +135,7 @@ internal static class ExtremeCoreTests {
     }
     static void PolicyTests() {
         var defaults=ExtremePolicy.DefaultWhitelist();
-        Check("Default whitelist covers only essential functional groups",defaults.Length==5&&defaults.All(g=>g.Processes.Length>0&&g.Services.Length>0));
+        Check("Default whitelist covers only essential functional groups",defaults.Length==6&&defaults.All(g=>g.Processes.Length>0&&g.Services.Length>0));
         Check("Every displayed default process has enforced protection",defaults.SelectMany(g=>g.Processes).All(name=>ExtremePolicy.IsDefaultProtectedProcess(name,@"C:\Apps\"+name)));
         Check("Every displayed default service has enforced protection",defaults.SelectMany(g=>g.Services).All(ExtremePolicy.IsCoreService));
         Check("Ordinary office chat and browser tasks are not default-whitelisted",new[]{"wps.exe","WeChat.exe","QQ.exe","chrome.exe"}.All(name=>!ExtremePolicy.IsDefaultProtectedProcess(name,@"C:\Apps\"+name)));
@@ -140,6 +156,12 @@ internal static class ExtremeCoreTests {
         var records=new[]{new ProcessRecord {Pid=20,Name="Game.exe",Image=@"C:\Apps\Game.exe",ParentPid=99},new ProcessRecord {Pid=21,Name="helper.exe",ParentPid=20},new ProcessRecord {Pid=22,Name="child.exe",ParentPid=21},new ProcessRecord {Pid=99,Name="explorer.exe",Image=@"C:\Windows\explorer.exe"},new ProcessRecord {Pid=30,Name="Other.exe",ParentPid=99},new ProcessRecord {Pid=40,Name="clash-core-service.exe"},new ProcessRecord {Pid=41,Name="tunnel.exe",ParentPid=40}};
         var closure=ExtremePolicy.WhiteProcessClosure(records,options);Check("Whitelist protects transitive application children",closure.Contains(20)&&closure.Contains(21)&&closure.Contains(22));Check("Network tunnel children remain protected",closure.Contains(40)&&closure.Contains(41));
         options.WhiteImages.Add(@"C:\Windows\explorer.exe");closure=ExtremePolicy.WhiteProcessClosure(records,options);Check("Keeping Explorer does not whitelist every desktop-launched app",!closure.Contains(30));
+        var foreign=new ProcessRecord {Pid=113,Session=1,Sid="user",Name="explorer.exe",Image=@"C:\Apps\explorer.exe",Verified=true};
+        Check("A same-name program outside Windows is never a shell or a termination candidate",!ExtremePolicy.IsSystemExplorer(foreign)&&ExtremePolicy.ProcessKeepReason(foreign,options,closure)!=null);
+        foreign.Image=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
+        Check("Verified explorer under Windows can be recognized",ExtremePolicy.IsSystemExplorer(foreign));
+        foreign.Verified=false;
+        Check("Unverified explorer identity cannot be treated as the shell",!ExtremePolicy.IsSystemExplorer(foreign));
         var process=new ProcessRecord {Pid=50,Name="optional.exe",Image=@"C:\Apps\optional.exe",Sid="user",Session=1,Verified=true};Check("Verified optional same-user app is eligible",ExtremePolicy.ProcessKeepReason(process,options,closure)==null);
         process.Verified=false;Check("Unknown process identity is protected",ExtremePolicy.ProcessKeepReason(process,options,closure)!=null);process.Verified=true;process.Critical=true;Check("Critical status overrides aggressive mode",ExtremePolicy.ProcessKeepReason(process,options,closure)!=null);process.Critical=false;process.ServiceHost=true;Check("Service processes are never directly killed",ExtremePolicy.ProcessKeepReason(process,options,closure)!=null);
         var core=new ServiceRecord {Name="Audiosrv",Running=true,CanStop=true,DependenciesKnown=true};core.Dependencies.Add("AudioDependency");var dependency=new ServiceRecord {Name="AudioDependency",Running=true,CanStop=true,DependenciesKnown=true};
@@ -157,6 +179,14 @@ internal static class ExtremeCoreTests {
         Check("Recovery logon, microphone permissions and virtual networking stay protected",new[]{"seclogon","camsvc","NetSetupSvc","CryptSvc","vmms","vmcompute","hns","HvHost","SharedAccess","WinNAT"}.All(ExtremePolicy.IsCoreService));
         var security=new[]{new ProcessRecord {Pid=100,Name="avpui.exe"},new ProcessRecord {Pid=101,Name="RvRvpnGui.exe"},new ProcessRecord {Pid=102,Name="AgentSpeed.exe"}};
         Check("Security UI and machine connection frontends are protected",ExtremePolicy.WhiteProcessClosure(security,options).Count==3);
+        var inputRoot=new ProcessRecord {Pid=301,Name="CTFMON.EXE",Image=@"C:\Windows\System32\ctfmon.exe",Sid="user",Session=1,Verified=true};
+        var inputChild=new ProcessRecord {Pid=302,ParentPid=301,Name="CandidateHost.exe",Image=@"C:\Apps\CandidateHost.exe",Sid="user",Session=1,Verified=true};
+        var inputGrandchild=new ProcessRecord {Pid=303,ParentPid=302,Name="InputWorker.exe",Image=@"C:\Apps\InputWorker.exe",Sid="user",Session=1,Verified=true};
+        var inputOptions=new ExtremeOptions {Session=1,UserSid="user",ForceApplications=true};
+        var inputClosure=ExtremePolicy.WhiteProcessClosure(new[]{inputRoot,inputChild,inputGrandchild},inputOptions);
+        Check("Default input method and its descendants survive even with force enabled",new[]{inputRoot,inputChild,inputGrandchild}.All(p=>ExtremePolicy.ProcessKeepReason(p,inputOptions,inputClosure)!=null));
+        Check("Default input method services survive explicit optional-service approval",new[]{"TextInputManagementService","TabletInputService"}.All(name=>{var inputService=new ServiceRecord {Name=name,Running=true,CanStop=true,DependenciesKnown=true};inputOptions.ApprovedServices.Add(name);Dictionary<string,string> kept;return ExtremePolicy.StopOrder(new[]{inputService},inputOptions,out kept).Count==0;}));
+        Check("Input default catalog stays available without a personal whitelist",ExtremePolicy.DefaultWhitelist().Any(group=>group.Title=="输入法（始终保留）"&&group.Processes.Contains("ctfmon.exe")));
         var audio=new ProcessRecord {Pid=201,Name="client.exe",Image=@"C:\Program Files\FxSound\client.exe",Sid="user",Session=1,Verified=true};
         var audioChild=new ProcessRecord {Pid=202,ParentPid=201,Name="helper.exe",Image=@"C:\Apps\helper.exe",Sid="user",Session=1,Verified=true};
         var roleClosure=ExtremePolicy.WhiteProcessClosure(new[]{audio,audioChild},options);
@@ -181,6 +211,13 @@ internal static class ExtremeCoreTests {
         Check("Copied execution options retain reviewed service approvals",options.Copy().ApprovedServices.SetEquals(options.ApprovedServices));
     }
     static void MaintenanceTests(string directory) {
+        var waiting=Session();var request=new Change{Kind=ChangeKind.CloseApplication,Key="12456",ProcessCreation=100,ExpectedImage=@"C:\Apps\Sample.exe",Original="Running",Desired="Closed"};
+        waiting.Changes.Add(request);var requestStore=Store(directory,"pending-close",waiting);
+        var waitingBackend=new Backend{Store=requestStore,IgnoreClose=true};var waitingEngine=new ExtremeEngine(requestStore,waitingBackend);
+        waitingEngine.Activate();waitingEngine.Apply(request.Id);
+        Check("A window close request is distinguished from a skipped or exited process",requestStore.Load().Changes.Single().State==ChangeState.CloseRequested);
+        waitingEngine.RequestRestore();
+        Check("Restoring the system preserves the original close request outcome",waitingEngine.Recover(RecoveryScope.InteractiveUser)&&requestStore.Load().Changes.Single().State==ChangeState.CloseRequested);
         var session=Session();var service=new Change {Kind=ChangeKind.StopService,Key="OptionalWorker",Original="Running",Desired="Stopped",ExpectedImage=@"C:\Services\OptionalWorker.exe"};
         var app=new Change {Kind=ChangeKind.CloseApplication,Key="12345",ProcessCreation=100,ExpectedImage=@"C:\Apps\Background.exe",Original="Running",Desired="Closed"};session.Changes.Add(service);session.Changes.Add(app);
         var store=Store(directory,"maintenance",session);var backend=new Backend {Store=store};backend.Seed(service);var engine=new ExtremeEngine(store,backend);engine.Activate();engine.Apply(service.Id);engine.Apply(app.Id);
@@ -190,7 +227,9 @@ internal static class ExtremeCoreTests {
         var unrelated=new ProcessRecord {Pid=12347,Creation=300,Name="NewGame.exe",Image=@"C:\Games\NewGame.exe",Session=1,Sid="user",Verified=true};
         var records=new[]{restarted,unrelated};var services=new[]{new ServiceRecord {Name=service.Key,Image=service.ExpectedImage,Running=true,CanStop=true,DependenciesKnown=true}};
         var planner=new ExtremeMaintenance();long now=DateTime.UtcNow.Ticks;var changes=planner.Plan(session,records,services,options,now);
-        Check("Maintenance selects previously closed respawned app and service",changes.Count==2&&changes.Any(c=>c.Kind==ChangeKind.CloseApplication&&c.Key==restarted.Pid.ToString())&&changes.Any(c=>c.Kind==ChangeKind.StopService));
+        Check("Maintenance handles the previously stopped service without closing a reopened app",changes.Count==1&&changes.Single().Kind==ChangeKind.StopService);
+        options.ForceApplications=true;
+        Check("Force approval never applies to a new app instance",!new ExtremeMaintenance().Plan(session,records,services,options,now).Any(c=>c.Kind==ChangeKind.CloseApplication));
         Check("Maintenance leaves newly launched unrelated programs alone",!changes.Any(c=>c.ExpectedImage==unrelated.Image));
         services[0].Image=@"C:\Services\Replacement.exe";
         Check("Maintenance refuses the same service name after executable replacement",!new ExtremeMaintenance().Plan(session,records,services,options,now).Any(c=>c.Kind==ChangeKind.StopService));services[0].Image=service.ExpectedImage;
@@ -198,7 +237,7 @@ internal static class ExtremeCoreTests {
         try{engine.AddMaintenance(new Change {Kind=ChangeKind.StopService,Key=service.Key,ExpectedImage=@"C:\Services\Replacement.exe",Original="Running",Desired="Stopped"});}catch(InvalidOperationException){changedServiceRefused=true;}
         Check("Engine rejects a substituted service before journaling a new stop",changedServiceRefused&&store.Load().Changes.Count==previousCount);
         Check("Maintenance target cooldown prevents repeated churn",planner.Plan(session,records,services,options,now+TimeSpan.FromSeconds(10).Ticks).Count==0);
-        Check("Maintenance cooldown expires without disabling protection",planner.Plan(session,records,services,options,now+TimeSpan.FromSeconds(31).Ticks).Count==2);
+        Check("Maintenance cooldown expires without disabling protection",planner.Plan(session,records,services,options,now+TimeSpan.FromSeconds(31).Ticks).Count==1);
         options.WhiteImages.Add(app.ExpectedImage);options.WhiteServices.Add(service.Key);
         Check("Maintenance rechecks current whitelist",new ExtremeMaintenance().Plan(session,records,services,options,now).Count==0);options.WhiteImages.Clear();options.WhiteServices.Clear();
         options.WhiteImages.Add(@"C:\Apps\KeptGame.exe");services[0].Pid=77;
@@ -209,10 +248,10 @@ internal static class ExtremeCoreTests {
         session.Phase=ModePhase.RestoreRequested;Check("Maintenance stops planning immediately after restore request",new ExtremeMaintenance().Plan(session,records,services,options,now).Count==0);session=store.Load();
         var declined=new Change {Kind=ChangeKind.CloseApplication,Key="12348",ExpectedImage=unrelated.Image,ProcessCreation=300,Original="Running",Desired="Closed",State=ChangeState.Skipped};session.Changes.Add(declined);
         Check("An application that refused initial closure is never retried by maintenance",!new ExtremeMaintenance().Plan(session,records,services,options,now).Any(c=>c.ExpectedImage==unrelated.Image));session.Changes.Remove(declined);
-        string appId=engine.AddMaintenance(changes.Single(c=>c.Kind==ChangeKind.CloseApplication));
-        Check("Respawn identity is durably recorded before its mutation",store.Load().Changes.Single(c=>c.Id==appId).State==ChangeState.Planned&&backend.ApplyCount==2);
-        engine.Apply(appId);Check("Respawn mutation uses the same write-ahead protocol",backend.ApplyCount==3&&store.Load().Changes.Single(c=>c.Id==appId).State==ChangeState.Applied);
-        bool refused=false;try{engine.AddMaintenance(changes.Single(c=>c.Kind==ChangeKind.CloseApplication));}catch(InvalidOperationException){refused=true;}Check("Maintenance refuses repeated attempts on the same process identity",refused);
+        bool refused=false;
+        var reopen=new Change {Kind=ChangeKind.CloseApplication,Key=restarted.Pid.ToString(),ExpectedImage=restarted.Image,ProcessCreation=restarted.Creation,Original="Running",Desired="Closed"};
+        try{engine.AddMaintenance(reopen);}catch(InvalidOperationException){refused=true;}
+        Check("Even the durable maintenance boundary rejects reopened apps",refused&&backend.ApplyCount==2&&store.Load().Changes.Count==2);
         backend.Values["StopService:"+service.Key]="Running";string serviceId=engine.AddMaintenance(changes.Single(c=>c.Kind==ChangeKind.StopService));engine.Apply(serviceId);
         Check("Restarted service has its own durable stop record",store.Load().Changes.Count(c=>c.Kind==ChangeKind.StopService)==2&&backend.Values["StopService:"+service.Key]=="Stopped");
         refused=false;try{engine.AddMaintenance(Power());}catch(InvalidOperationException){refused=true;}Check("Maintenance cannot append power or registry changes",refused);
@@ -226,6 +265,20 @@ internal static class ExtremeCoreTests {
         Check("Endless restart loops request recovery at the durable retry limit",refused&&store.Load().Phase==ModePhase.RestoreRequested&&store.Load().Changes.Count==64);
     }
     static void AccessTests() {
+        const string userSid="S-1-5-21-100-200-300-1004",otherSid="S-1-5-21-100-200-300-1005";
+        XNamespace ns="http://schemas.microsoft.com/windows/2004/02/mit/task";
+        var principal=new XElement(ns+"Principal",new XElement(ns+"UserId",userSid));
+        var logon=new XElement(ns+"LogonTrigger",new XElement(ns+"UserId",userSid));
+        var task=new XElement(ns+"Task",new XElement(ns+"Principals",principal),new XElement(ns+"Triggers",logon));
+        Check("Registered principal and default-enabled logon use their stored user SID",RecoveryAccess.TaskAccountMatches(RecoveryAccess.TaskPrincipalAccount(task),userSid)&&RecoveryAccess.HasUserLogonTrigger(task,userSid));
+        principal.SetElementValue(ns+"UserId",otherSid);
+        Check("The right logon trigger cannot authorize a different principal",!RecoveryAccess.TaskAccountMatches(RecoveryAccess.TaskPrincipalAccount(task),userSid));
+        logon.SetElementValue(ns+"Enabled",false);
+        Check("Disabled logon trigger cannot authorize recovery",!RecoveryAccess.HasUserLogonTrigger(task,userSid));
+        logon.SetElementValue(ns+"Enabled",true);logon.SetElementValue(ns+"UserId",otherSid);
+        Check("An enabled logon for a different user is rejected",!RecoveryAccess.HasUserLogonTrigger(task,userSid));
+        logon.Element(ns+"UserId").Remove();principal.Element(ns+"UserId").Remove();principal.SetElementValue(ns+"GroupId",userSid);
+        Check("Group principals and unspecified logon users are rejected",!RecoveryAccess.TaskAccountMatches(RecoveryAccess.TaskPrincipalAccount(task),userSid)&&!RecoveryAccess.HasUserLogonTrigger(task,userSid));
         Check("Task accounts normalize SYSTEM names and SID safely",RecoveryAccess.TaskAccountMatches("SYSTEM","S-1-5-18")&&RecoveryAccess.TaskAccountMatches("system","S-1-5-18")&&RecoveryAccess.TaskAccountMatches("NT AUTHORITY\\SYSTEM","S-1-5-18")&&RecoveryAccess.TaskAccountMatches("S-1-5-18","S-1-5-18"));
         Check("Task identity validation rejects wrong or missing accounts",!RecoveryAccess.TaskAccountMatches("S-1-5-19","S-1-5-18")&&!RecoveryAccess.TaskAccountMatches("","S-1-5-18"));
         Check("Recovery files require positive SYSTEM and administrator full access",RecoveryAccess.TrustedRecoveryDescriptor("O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)")&&!RecoveryAccess.TrustedRecoveryDescriptor("O:BAG:BAD:P(A;;FR;;;SY)(A;;FA;;;BA)"));

@@ -51,7 +51,7 @@ internal static class VmFixtureChecks {
         }
         return root;
     }
-    internal static XElement Observe(XElement baseline,bool during,bool reboot) {
+    internal static XElement Observe(XElement baseline,bool during,bool reboot,bool reopened=false) {
         var result=new XElement("FixtureChecks");bool ok=true;
         foreach(string name in new[]{Worker,KeptService})using(var service=new ServiceController(name)) {
             bool expected=during&&name==Worker?service.Status==ServiceControllerStatus.Stopped:service.Status==ServiceControllerStatus.Running;
@@ -61,12 +61,15 @@ internal static class VmFixtureChecks {
         foreach(var app in baseline.Element("Fixtures").Elements("Application")) {
             string image=(string)app.Attribute("image");bool kept=(bool)app.Attribute("kept");
             bool present=processes.Any(p=>p.Verified&&p.Session==current&&p.Sid==ExtremeWindows.CurrentSid&&p.Image.Equals(image,StringComparison.OrdinalIgnoreCase)&&!p.ServiceHost);
-            bool expected=kept?present:!present;
+            bool expected=(kept||reopened)?present:!present;
+            if(!kept&&reopened)expected&=!ExtremeWindows.Alive((int)app.Attribute("pid"),(long)app.Attribute("creation"));
             if(kept&&!reboot)expected&=ExtremeWindows.Alive((int)app.Attribute("pid"),(long)app.Attribute("creation"));
             result.Add(new XElement("Application",new XAttribute("image",image),new XAttribute("present",present),new XAttribute("passed",expected)));ok&=expected;
         }
         dynamic scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service",true));scheduler.Connect();dynamic task=scheduler.GetFolder(@"\").GetTask("MemoryCareLab-ClosedApp");
-        int code=(int)task.LastTaskResult;result.Add(new XElement("ClosedFixtureExit",new XAttribute("code",code),new XAttribute("passed",code==0)));ok&=code==0;
+        int code=(int)task.LastTaskResult;
+        bool taskExpected=reopened?task.State==4:code==0;
+        result.Add(new XElement("ClosedFixtureExit",new XAttribute("code",code),new XAttribute("passed",taskExpected)));ok&=taskExpected;
         result.SetAttributeValue("passed",ok);return result;
     }
     internal static void RestartTargets() {

@@ -8,6 +8,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Threading;
+using System.Xml.Linq;
 
 namespace MemoryCare.Extreme {
     public static class RecoverySetup {
@@ -102,10 +103,21 @@ namespace MemoryCare.Extreme {
                     int expectedLevel=desktop?0:1,expectedLogon=system?5:3;
                     if((int)definition.Principal.RunLevel!=expectedLevel)problems.Add(name+"：运行权限级别不匹配，实际 "+definition.Principal.RunLevel+"，预期 "+expectedLevel);
                     if((int)definition.Principal.LogonType!=expectedLogon)problems.Add(name+"：登录类型不匹配，实际 "+definition.Principal.LogonType+"，预期 "+expectedLogon);
-                    string user=(string)definition.Principal.UserId;
+                    // COM can shorten a local SID to an unqualified name. The registered XML retains the identity.
+                    var taskXml=XElement.Parse((string)definition.XmlText);
+                    string user=RecoveryAccess.TaskPrincipalAccount(taskXml);
                     if(!RecoveryAccess.TaskAccountMatches(user,system?"S-1-5-18":sid))problems.Add(name+"：运行账号不匹配，实际 "+user+"，预期 "+(system?"S-1-5-18":sid));
                     if(desktop){if(definition.Triggers.Count!=0)problems.Add(name+"：桌面恢复任务不应包含自动触发器");}
-                    else {bool bootOrLogon=false,periodic=false;foreach(dynamic trigger in definition.Triggers){if(!trigger.Enabled)continue;int type=(int)trigger.Type;if(type==(system?8:9)){if(system||RecoveryAccess.TaskAccountMatches((string)trigger.UserId,sid))bootOrLogon=true;}if(type==2&&(string)trigger.Repetition.Interval=="PT1M")periodic=true;}if(!bootOrLogon)problems.Add(name+"：缺少有效的"+(system?"开机":"当前用户登录")+"触发器");if(!periodic)problems.Add(name+"：缺少每分钟兜底触发器");}
+                    else {
+                        bool bootOrLogon=!system&&RecoveryAccess.HasUserLogonTrigger(taskXml,sid),periodic=false;
+                        foreach(dynamic trigger in definition.Triggers){
+                            if(!trigger.Enabled)continue;
+                            if(system&&(int)trigger.Type==8)bootOrLogon=true;
+                            if((int)trigger.Type==2&&(string)trigger.Repetition.Interval=="PT1M")periodic=true;
+                        }
+                        if(!bootOrLogon)problems.Add(name+"：缺少有效的"+(system?"开机":"当前用户登录")+"触发器");
+                        if(!periodic)problems.Add(name+"：缺少每分钟兜底触发器");
+                    }
                 }catch(Exception error){problems.Add(name+"："+error.Message);}
             }catch(Exception error){problems.Add("恢复组件或任务目录："+error.Message);}
             return problems.ToArray();

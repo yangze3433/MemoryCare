@@ -10,7 +10,10 @@ using System.Security.Cryptography;
 
 namespace MemoryCare.Extreme {
     public enum ChangeKind { PowerScheme, StopService, ShellRestartPolicy, CloseApplication, CloseExplorer }
-    public enum ChangeState { Planned, Prepared, Applied, Skipped, Restored, RetryRequired }
+    public enum ChangeState { Planned, Prepared, Applied, Skipped, Restored, RetryRequired, CloseRequested }
+    public sealed class ApplicationStillRunningException : Exception {
+        public ApplicationStillRunningException(string message):base(message){}
+    }
     public enum ModePhase { Preparing, Active, RestoreRequested, Recovering, AwaitingUser, Restored, RecoveryFailed }
     public enum RecoveryScope { System, InteractiveUser }
     public sealed class ChangeSkippedException : Exception {public ChangeSkippedException(string message):base(message){}}
@@ -66,6 +69,7 @@ namespace MemoryCare.Extreme {
             if(session.Changes.Select(c=>c.Id).Distinct(StringComparer.Ordinal).Count()!=session.Changes.Count)throw new InvalidDataException("恢复记录操作标识重复。");
             foreach(var change in session.Changes) {
                 if(!Guid.TryParseExact(change.Id,"N",out id)||change.Key.Length>512||change.Original.Length>512||change.Desired.Length>512||change.ExpectedImage.Length>32768||change.Error.Length>4096)throw new InvalidDataException("恢复记录字段无效。");
+                if(change.State==ChangeState.CloseRequested && change.Kind!=ChangeKind.CloseApplication)throw new InvalidDataException("退出请求状态仅适用于普通应用。");
                 if(change.Kind==ChangeKind.PowerScheme && (!Guid.TryParse(change.Original,out id)||!Guid.TryParse(change.Desired,out id)))throw new InvalidDataException("电源计划标识无效。");
                 if(change.Kind==ChangeKind.StopService && (change.Key.Length==0||change.Key.IndexOfAny(new[]{'\\','/','\0','\r','\n'})>=0||change.Original!="Running"||change.Desired!="Stopped"))throw new InvalidDataException("服务恢复操作无效。");
                 if(change.Kind==ChangeKind.ShellRestartPolicy && (change.Key!="AutoRestartShell" || (change.Original!="Missing"&&change.Original!="0"&&change.Original!="1")||change.Desired!="0"))throw new InvalidDataException("桌面恢复策略无效。");
@@ -126,25 +130,48 @@ namespace MemoryCare.Extreme {
             var session=store.Load();if(session.Phase!=ModePhase.Active||session.LoadedBackup)throw new InvalidOperationException("会话正在退出或恢复，拒绝继续优化。");
             if(!backend.RecoveryReady(session)) {session.Phase=ModePhase.RestoreRequested;store.Save(session);throw new InvalidOperationException("恢复保护失联，已停止优化并请求恢复。");}
             var change=session.Changes.Single(c=>c.Id==id);if(change.State!=ChangeState.Planned)throw new InvalidOperationException("该操作已经尝试，拒绝重复执行。");
-            if(!backend.MatchesOriginal(change)){change.State=ChangeState.Skipped;change.Error="目标状态已变化，未执行";store.Save(session);return;}
-            change.State=ChangeState.Prepared;store.Save(session); // MUST commit intent before mutation.
+            if(change.Kind==ChangeKind.CloseExplorer && session.Changes.Any(c=>c.Kind==ChangeKind.ShellRestartPolicy&&c.State!=ChangeState.Applied)) {
+                change.State=ChangeState.Skipped;change.Error="桌面重启策略未生效，保留资源管理器。";store.Save(session);return;
+            }
+            if(!backend.MatchesOriginal(change)){
+                change.State=ChangeState.Skipped;change.Error="目标状态已变化，未执行";store.Save(session);
+                if(change.Kind==ChangeKind.CloseExplorer)RestoreSkippedShellPolicy(session);
+                return;
+            }
+            change.State=ChangeState.Prepared;store.Save(session); // Commit intent before mutation.
             try {backend.Apply(change);change.State=ChangeState.Applied;store.Save(session);}
-            catch(ChangeSkippedException error) {change.State=ChangeState.Skipped;change.Error=error.Message;store.Save(session);}
+            catch(ApplicationStillRunningException error) {
+                change.State=ChangeState.CloseRequested;change.Error=error.Message;store.Save(session);
+            }
+            catch(ChangeSkippedException error) {
+                change.State=ChangeState.Skipped;change.Error=error.Message;store.Save(session);
+                if(change.Kind==ChangeKind.CloseExplorer)RestoreSkippedShellPolicy(session);
+            }
             catch(Exception error) {change.State=ChangeState.RetryRequired;change.Error=error.Message.Substring(0,Math.Min(4096,error.Message.Length));session.Phase=ModePhase.RestoreRequested;store.Save(session);throw;}
         }}
+        void RestoreSkippedShellPolicy(ModeSession session) {
+            var policy=session.Changes.SingleOrDefault(c=>c.Kind==ChangeKind.ShellRestartPolicy&&c.State==ChangeState.Applied);
+            if(policy==null)return;
+            policy.Attempts++;store.Save(session);
+            try {
+                backend.Restore(policy);
+                if(!backend.IsRestored(policy))throw new InvalidOperationException("未能核实桌面重启策略恢复。");
+                policy.State=ChangeState.Restored;store.Save(session);
+            } catch(Exception error) {
+                policy.State=ChangeState.RetryRequired;policy.Error=error.Message.Substring(0,Math.Min(4096,error.Message.Length));
+                session.Phase=ModePhase.RestoreRequested;store.Save(session);throw;
+            }
+        }
         public string AddMaintenance(Change proposed) {using(store.Lock()) {
             var session=store.Load();
             if(session.Phase!=ModePhase.Active||session.LoadedBackup)throw new InvalidOperationException("会话已开始恢复，不能追加关闭操作。");
             if(!backend.RecoveryReady(session)) {session.Phase=ModePhase.RestoreRequested;store.Save(session);throw new InvalidOperationException("恢复保护失联，停止追加操作。");}
-            bool application=proposed.Kind==ChangeKind.CloseApplication;
-            bool permitted=proposed.State==ChangeState.Planned&&proposed.Attempts==0&&proposed.Original=="Running"&&
-                session.Changes.Any(c=>c.Kind==proposed.Kind&&c.State==ChangeState.Applied&&
-                    (application?c.ExpectedImage.Equals(proposed.ExpectedImage,StringComparison.OrdinalIgnoreCase):c.Key.Equals(proposed.Key,StringComparison.OrdinalIgnoreCase)));
-            if(!permitted||!(application||proposed.Kind==ChangeKind.StopService||proposed.Kind==ChangeKind.CloseExplorer)||
-                proposed.Desired!=(application?"Closed":"Stopped"))throw new InvalidOperationException("持续管理仅允许处理原计划中已成功关闭的相同程序或服务。");
+            if((proposed.Kind!=ChangeKind.StopService&&proposed.Kind!=ChangeKind.CloseExplorer)||
+                proposed.State!=ChangeState.Planned||proposed.Attempts!=0||proposed.Original!="Running"||proposed.Desired!="Stopped"||
+                !session.Changes.Any(c=>c.Kind==proposed.Kind&&c.State==ChangeState.Applied&&c.Key.Equals(proposed.Key,StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("持续管理仅限原计划中已停止的服务和桌面，不能关闭新启动的普通应用。");
             if(proposed.Kind==ChangeKind.StopService&&!session.Changes.Any(c=>c.Kind==ChangeKind.StopService&&c.State==ChangeState.Applied&&c.Key.Equals(proposed.Key,StringComparison.OrdinalIgnoreCase)&&ExtremePolicy.SameServiceImage(c.ExpectedImage,proposed.ExpectedImage,false)))throw new InvalidOperationException("服务程序身份已变化，拒绝持续停止替代程序。");
-            if(application&&session.Changes.Any(c=>c.Kind==ChangeKind.CloseApplication&&c.Key==proposed.Key&&c.ProcessCreation==proposed.ProcessCreation))throw new InvalidOperationException("同一进程身份已有关闭记录，不能重复追加。");
-            int sameTarget=session.Changes.Count(c=>c.Kind==proposed.Kind&&(application?c.ExpectedImage.Equals(proposed.ExpectedImage,StringComparison.OrdinalIgnoreCase):c.Key.Equals(proposed.Key,StringComparison.OrdinalIgnoreCase)));
+            int sameTarget=session.Changes.Count(c=>c.Kind==proposed.Kind&&c.Key.Equals(proposed.Key,StringComparison.OrdinalIgnoreCase));
             if(session.Changes.Count>=2048||sameTarget>=64) {session.Phase=ModePhase.RestoreRequested;store.Save(session);throw new InvalidOperationException("后台目标持续重启，达到重试上限，退出极限模式并恢复系统。");}
             // Copy only supported fields; caller-owned objects cannot alter the durable intent.
             var change=new Change {Kind=proposed.Kind,Key=proposed.Key,Original=proposed.Original,Desired=proposed.Desired,ExpectedImage=proposed.ExpectedImage,ProcessCreation=proposed.ProcessCreation};
@@ -169,7 +196,7 @@ namespace MemoryCare.Extreme {
             var order=session.Changes.AsEnumerable().Reverse().OrderBy(c=>c.Kind==ChangeKind.StopService?0:c.Kind==ChangeKind.PowerScheme?1:c.Kind==ChangeKind.ShellRestartPolicy?2:c.Kind==ChangeKind.CloseExplorer?3:4).ToArray();
             bool failed=false,deferred=skippedDesktopNeedsUser;
             foreach(var change in order) {
-                if(change.State==ChangeState.Restored||change.State==ChangeState.Skipped)continue;
+                if(change.State==ChangeState.Restored||change.State==ChangeState.Skipped||change.State==ChangeState.CloseRequested)continue;
                 if(change.State==ChangeState.Planned){change.State=ChangeState.Skipped;store.Save(session);continue;}
                 if(!change.Reversible){change.State=ChangeState.Restored;change.Error="普通应用按用户要求保持关闭";store.Save(session);continue;}
                 if(change.NeedsUser && scope!=RecoveryScope.InteractiveUser){deferred=true;continue;}

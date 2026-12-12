@@ -140,22 +140,31 @@ namespace MemoryCare
                     Check(OpenProcessToken(Process.GetCurrentProcess().Handle, 0x28, out token));
                     Luid id; Check(LookupPrivilegeValue(null, name, out id));
                     var state = new Privileges { Count=1, Id=id, Attributes=2 }; uint n;
-                    Check(AdjustTokenPrivileges(token, false, ref state, (uint)Marshal.SizeOf(typeof(Privileges)), out previous, out n));
-                    changed = true;
-                    int error = Marshal.GetLastWin32Error();
-                    if (error != 0) throw new Win32Exception(error);
+                    bool adjusted=AdjustTokenPrivileges(token,false,ref state,(uint)Marshal.SizeOf(typeof(Privileges)),out previous,out n);
+                    int error=Marshal.GetLastWin32Error();
+                    if(!adjusted||error!=0)throw new Win32Exception(error);
+                    changed=previous.Count!=0;
                 } catch { Dispose(); throw; }
             }
             public void Dispose() {
                 if (token == IntPtr.Zero) return;
-                if (changed) { Privileges ignored; uint n; AdjustTokenPrivileges(token,false,ref previous,0,out ignored,out n); }
-                CloseHandle(token); token=IntPtr.Zero;
+                try {
+                    if(changed) {
+                        Privileges ignored;uint returned;
+                        bool adjusted=AdjustTokenPrivileges(token,false,ref previous,(uint)Marshal.SizeOf(typeof(Privileges)),out ignored,out returned);
+                        int error=Marshal.GetLastWin32Error();
+                        if(!adjusted||error!=0)throw new Win32Exception(error);
+                    }
+                }finally {CloseHandle(token);token=IntPtr.Zero;}
             }
         }
         internal static bool BlockedName(string name, string extra) {
             string lower = name.ToLowerInvariant();
             string fixedNames = ";system;registry;secure system;memory compression;idle;smss;csrss;wininit;winlogon;services;lsass;svchost;dwm;explorer;fontdrvhost;sihost;taskhostw;runtimebroker;shellexperiencehost;startmenuexperiencehost;searchhost;msmpeng;securityhealthservice;codex;chatgpt;powershell;pwsh;conhost;windowsterminal;openconsole;";
             if (fixedNames.Contains(";"+lower+";")) return true;
+            return UserProtectedName(lower,extra);
+        }
+        internal static bool UserProtectedName(string lower,string extra) {
             foreach (string entry in (extra??"").Split(new char[]{';','；',',','，','\n','\r'},StringSplitOptions.RemoveEmptyEntries))
                 if (Path.GetFileNameWithoutExtension(entry.Trim()).Equals(lower,StringComparison.OrdinalIgnoreCase)) return true;
             return false;

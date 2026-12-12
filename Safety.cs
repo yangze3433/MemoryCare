@@ -51,9 +51,12 @@ namespace MemoryCare {
         
         internal Preferences Copy() {var copy=new Preferences {Protected=Protected,AutoEnabled=AutoEnabled,AutoGlobals=AutoGlobals,SmartAllowList=SmartAllowList,FullStandby=FullStandby,Notify=Notify,AutoPressureOnly=AutoPressureOnly,AutoMode=AutoMode,AutoThreshold=AutoThreshold,AutoMinutes=AutoMinutes,AutoSustainSeconds=AutoSustainSeconds,AutoCooldownMinutes=AutoCooldownMinutes,FlushVolume=FlushVolume,Stages=(bool[])Stages.Clone()};foreach(string item in Allowed)copy.Allowed.Add(item);return copy;}
         internal static Preferences Load(string path) {
-            var result=new Preferences();if(!File.Exists(path))return result;
-            using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)) {
-            if(input.Length>65536)throw new InvalidDataException("设置文件过大，已按空名单处理。");
+            var result=new Preferences();
+            FileStream input;
+            try {input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);}
+            catch(FileNotFoundException){return result;}
+            using(input) {
+            if(input.Length>65536)throw new InvalidDataException("设置文件过大。");
             using(var reader=XmlReader.Create(input,new XmlReaderSettings {DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=65536})) {
                 var doc=XDocument.Load(reader);
                 if(doc.Root==null || doc.Root.Name!="MemoryCarePreferences" || (string)doc.Root.Attribute("version")!="1")throw new InvalidDataException("设置文件格式不受支持。");

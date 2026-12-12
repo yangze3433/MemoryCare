@@ -9,7 +9,8 @@ $sources=@('Native.cs','Safety.cs','Smart.cs','SmartUI.cs','Effects.cs','Effects
 $sources+=@(Get-ChildItem (Join-Path $app 'Extreme') -Filter '*.cs'|Where-Object Name -ne 'RecoveryProgram.cs'|Select-Object -ExpandProperty FullName)
 $sources+=Join-Path $PSScriptRoot 'WorkspaceUiProbe.cs'
 $exe=Join-Path $OutputDirectory 'WorkspaceUiProbe.exe'
-& $csc /nologo /target:winexe /main:WorkspaceUiProbe /platform:x64 /define:EXTREME_PREVIEW ('/out:'+$exe) /reference:System.Core.dll /reference:System.Xml.Linq.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Management.dll /reference:System.ServiceProcess.dll /reference:Microsoft.CSharp.dll $sources
+$productIcon = Join-Path $app 'assets\MemoryCare.ico'
+& $csc /nologo /target:winexe ('/win32icon:'+$productIcon) ('/resource:'+$productIcon+',MemoryCare.ico') /main:WorkspaceUiProbe /platform:x64 /define:EXTREME_PREVIEW ('/out:'+$exe) /reference:System.Core.dll /reference:System.Xml.Linq.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Management.dll /reference:System.ServiceProcess.dll /reference:Microsoft.CSharp.dll $sources
 if($LASTEXITCODE -ne 0){throw 'Workspace probe build failed.'}
 $process=Start-Process -FilePath $exe -PassThru
 if(-not $process.WaitForExit(60000)){throw 'Workspace probe still running; inspect without restarting.'}

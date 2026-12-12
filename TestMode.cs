@@ -24,31 +24,28 @@ namespace MemoryCare {
     }
     internal sealed partial class MainForm {
         Form testWindow;
-        Button testLaunch,testRun,testPrepare,testExtreme,testStop;
+        Button testLaunch,testRun,testPrepare,testStop;
+#if EXTREME_PREVIEW
+        Button testExtreme;
+#endif
         readonly ListView testItems=new ListView();
         readonly Label testStatus=new Label();
         readonly ComboBox testVolume=new ComboBox();
         bool TestWindowOpen {get{return testWindow!=null&&testWindow.Visible;}}
-        void InitializeTestEntry(TableLayoutPanel header,Button admin){
-#if EXTREME_PREVIEW
-            header.ColumnCount=4;header.SetColumn(extremeLaunch,2);header.SetColumn(admin,3);
-#else
-            header.ColumnCount=3;header.SetColumn(admin,2);
-#endif
-            header.ColumnStyles.Clear();header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,140));
-#if EXTREME_PREVIEW
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,145));
-#endif
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,210));
-            testLaunch=Button("测试模式",delegate {if(busy)return;if(testWindow==null||testWindow.IsDisposed)BuildTestWindow();testWindow.Show(this);testWindow.Activate();UpdateButtons();});testLaunch.Dock=DockStyle.Fill;header.Controls.Add(testLaunch,1,0);actionButtons.Add(testLaunch);
+        void InitializeTestEntry(FlowLayoutPanel header){
+            testLaunch=Button("测试模式",delegate {if(busy)return;if(testWindow==null||testWindow.IsDisposed)BuildTestWindow();testWindow.Show(this);testWindow.Activate();UpdateButtons();});
+            header.Controls.Add(testLaunch);actionButtons.Add(testLaunch);
         }
         void BuildTestWindow(){
-            testWindow=new Form {Text="测试模式 · 内存清理",Size=new Size(1040,740),MinimumSize=new Size(940,680),StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=BackColor};
-            var layout=new TableLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=1,RowCount=5};testWindow.Controls.Add(layout);foreach(float h in new[]{70F,46F,120F})layout.RowStyles.Add(new RowStyle(SizeType.Absolute,h));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,64));
-            layout.Controls.Add(new Label {Text="全功能测试 · 实际请求 Windows 执行\r\n八项内存功能可单独或批量测试，不依赖开机恢复任务。不会自动关闭应用或停止服务；极限模式需先准备恢复入口。",Dock=DockStyle.Fill,ForeColor=Color.FromArgb(25,48,78)},0,0);
-            var actions=new FlowLayoutPanel {Dock=DockStyle.Fill};testRun=Button("测试勾选的内存项目",async delegate {await RunMemoryTests();});actions.Controls.Add(testRun);actionButtons.Add(testRun);testStop=Button("停止后续测试",delegate {if(batchCancellation!=null)batchCancellation.Cancel();UpdateButtons();});actions.Controls.Add(testStop);testStop.Enabled=false;
+            testWindow=new WorkspaceWindow {Text=TestTitle,Size=new Size(1040,740),MinimumSize=new Size(940,680),StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=BackColor};
+            var layout=new TableLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=1,RowCount=5};testWindow.Controls.Add(layout);layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,48));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,64));
+            layout.Controls.Add(new Label {Text="测试会实际执行勾选的项目。系统缓存操作影响所有应用，需管理员权限。",Dock=DockStyle.Fill,ForeColor=Color.FromArgb(25,48,78)},0,0);
+            var actions=new FlowLayoutPanel {Dock=DockStyle.Fill};testRun=Button("测试勾选的内存项目",async delegate {await RunMemoryTests();});StylePrimary(testRun);actions.Controls.Add(testRun);actionButtons.Add(testRun);testStop=Button("停止后续测试",delegate {if(batchCancellation!=null)batchCancellation.Cancel();UpdateButtons();});actions.Controls.Add(testStop);testStop.Enabled=false;
             actions.Controls.Add(new Label {Text="缓存写回磁盘：",AutoSize=true,Margin=new Padding(12,10,0,0)});testVolume.DropDownStyle=ComboBoxStyle.DropDownList;testVolume.Width=90;foreach(var drive in DriveInfo.GetDrives())try{if(drive.DriveType==DriveType.Fixed&&drive.IsReady)testVolume.Items.Add(drive.Name);}catch(IOException){}if(testVolume.Items.Contains(Path.GetPathRoot(Environment.SystemDirectory)))testVolume.SelectedItem=Path.GetPathRoot(Environment.SystemDirectory);else if(testVolume.Items.Count>0)testVolume.SelectedIndex=0;actions.Controls.Add(testVolume);layout.Controls.Add(actions,0,1);
-            testStatus.Text="内存测试已就绪。系统级测试需要管理员权限；不会把请求成功冒充为净释放量。";testStatus.Dock=DockStyle.Fill;testStatus.AutoEllipsis=true;layout.Controls.Add(testStatus,0,2);
+            testStatus.AutoSize=true;testStatus.Dock=DockStyle.Top;testStatus.Margin=new Padding(3,4,3,10);testStatus.Visible=false;
+            testStatus.TextChanged+=delegate {testStatus.Visible=testStatus.Text.Length>0;};
+            layout.ClientSizeChanged+=delegate {testStatus.MaximumSize=new Size(Math.Max(1,layout.ClientSize.Width-layout.Padding.Horizontal-testStatus.Margin.Horizontal),0);};
+            layout.Controls.Add(testStatus,0,2);
             testItems.Dock=DockStyle.Fill;testItems.View=View.Details;testItems.CheckBoxes=true;testItems.FullRowSelect=true;testItems.Columns.Add("测试项目",215);testItems.Columns.Add("状态",90);testItems.Columns.Add("实际结果 / 原因",610);testItems.Items.Clear();foreach(string name in TestMemoryCoordinator.Names)testItems.Items.Add(new ListViewItem(new[]{name,"待测试",""}) {Checked=true});testItems.ItemCheck+=delegate(object sender,ItemCheckEventArgs e){if(busy)e.NewValue=e.CurrentValue;};layout.Controls.Add(testItems,0,3);
             var recovery=new FlowLayoutPanel {Dock=DockStyle.Fill};testPrepare=Button("检查 / 修复恢复入口",async delegate {await PrepareTestRecovery();});recovery.Controls.Add(testPrepare);actionButtons.Add(testPrepare);
 #if EXTREME_PREVIEW
@@ -58,13 +55,13 @@ namespace MemoryCare {
         }
         void UpdateTestButtons(){if(testStop!=null)testStop.Enabled=busy&&batchCancellation!=null&&!batchCancellation.IsCancellationRequested;if(testVolume!=null)testVolume.Enabled=!busy;}
         async Task RunMemoryTests(){
-            if(busy)return;if((DateTime.UtcNow-lastAction).TotalSeconds<30){testStatus.Text="请等待 30 秒操作间隔后再测试。";return;}
+            if(busy)return;if(!CleanupReady(lastAction,DateTime.UtcNow)){testStatus.Text=CleanupIntervalNotice;return;}
             var selected=testItems.Items.Cast<ListViewItem>().Select(i=>i.Checked).ToArray();if(!selected.Any(x=>x)){testStatus.Text="请至少选择一项。";return;}
             string volume=testVolume.SelectedItem as string,extra=protection.Text;var settings=preferences.Copy();
             if(MessageBox.Show(testWindow,"将实际执行勾选的内存接口，可能引发缓存重建、磁盘写回和暂时卡顿。应用保护名单不适用于全局缓存。\r\n\r\n不会关闭应用或停止服务。是否开始这批测试？","内存接口测试",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
             busy=true;batchCancellation=new CancellationTokenSource();StopEffectObservation("开始内存接口测试，观察提前结束");BeginCleanupLog("内存接口测试");UpdateButtons();
             try{var results=await TestMemoryCoordinator.Run(selected,Native.Admin,async (index,token)=>{
-                token.ThrowIfCancellationRequested();if(index==0)return await RunSmartStage(0,false,false,settings.SmartAllowList,false,volume,extra,settings.Allowed.ToArray(),token,false);
+                token.ThrowIfCancellationRequested();if(index==0)return await RunSmartStage(0,false,settings.SmartAllowList,false,volume,extra,settings.Allowed.ToArray(),token);
                 string value=await Task.Run(()=>{token.ThrowIfCancellationRequested();return Native.ExecuteAdvanced(index-1,volume,true);});return StageResult.Make(index,StageState.Completed,value);
             },result=>{var row=testItems.Items[result.Index];row.SubItems[1].Text=result.State==StageState.Running?"处理中":result.State==StageState.Completed?"请求完成":result.State==StageState.Failed?"失败":result.State==StageState.Cancelled?"已停止":"跳过";row.SubItems[2].Text=result.Message;if(result.State!=StageState.Running)Log("测试模式 / "+row.Text+"："+result.Message);},batchCancellation.Token);foreach(var r in results)MarkCleanupStage(r.Index,r.State,r.Message);testStatus.Text="测试结束：请求完成 "+results.Count(r=>r.State==StageState.Completed)+"，失败 "+results.Count(r=>r.State==StageState.Failed)+"。逐项查看结果；请求完成不代表释放等量内存。";}
             catch(Exception error){testStatus.Text="测试停止："+error.Message;}

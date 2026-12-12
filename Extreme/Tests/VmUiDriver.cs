@@ -10,14 +10,16 @@ using MemoryCare.Extreme;
 
 // Drives the real VM-only GUI using accessibility controls. No production bypass.
 internal static class VmUiDriver {
+    static readonly string Installed=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"MemoryCare","MemoryCare.Extreme.exe");
+    static readonly string Settings=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MemoryCare");
     internal static int CheckTestMode(string root){
         if(Directory.EnumerateFileSystemEntries(root).Any()||RecoverySetup.HasPending())throw new InvalidOperationException("Fresh results and restored guest required.");
         RecoverySetup.RemoveTasksIfSafe();
-        string exe=Path.Combine(Path.GetDirectoryName(typeof(VmUiDriver).Assembly.Location),"MemoryCare.Extreme.exe");
+        string exe=Installed;
         using(var process=Process.Start(new ProcessStartInfo(exe){UseShellExecute=false}))try{
             AutomationElement main=null;Wait(()=>{process.Refresh();if(process.HasExited)throw new InvalidOperationException("GUI exited.");if(process.MainWindowHandle==IntPtr.Zero)return false;main=AutomationElement.FromHandle(process.MainWindowHandle);return main!=null;},30000);
             var launch=Find(main,"测试模式",ControlType.Button);Wait(()=>launch.Current.IsEnabled,30000);Click(launch);AutomationElement window=null;
-            Wait(()=>{window=AutomationElement.RootElement.FindFirst(TreeScope.Descendants,new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty,process.Id),new PropertyCondition(AutomationElement.NameProperty,"测试模式 · 内存清理")));return window!=null;},15000);
+            Wait(()=>{window=AutomationElement.RootElement.FindFirst(TreeScope.Descendants,new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty,process.Id),new PropertyCondition(AutomationElement.NameProperty,"测试模式 · MemoryCare")));return window!=null;},15000);
             window.SetFocus();ConfirmAction(process,Find(window,"测试勾选的内存项目",ControlType.Button),"内存接口测试");
             Wait(()=>{var labels=window.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text));return labels.Cast<AutomationElement>().Any(c=>c.Current.Name.StartsWith("测试结束：",StringComparison.Ordinal));},180000);
             var allControls=window.FindAll(TreeScope.Descendants,Condition.TrueCondition).Cast<AutomationElement>().ToArray();
@@ -60,8 +62,8 @@ internal static class VmUiDriver {
     }
     internal static int CheckSimple(string root){
         if(Directory.EnumerateFileSystemEntries(root).Any()||RecoverySetup.HasPending())throw new InvalidOperationException("Fresh results and no pending recovery required.");
-        string folder=Path.GetDirectoryName(typeof(VmUiDriver).Assembly.Location),exe=Path.Combine(folder,"MemoryCare.Extreme.exe");
-        string preferences=Path.Combine(folder,"preferences.xml");
+        string exe=Installed;
+        string preferences=Path.Combine(Settings,"preferences.xml");
         if(File.Exists(preferences)){
             var config=XDocument.Load(preferences);var automatic=config.Root.Element("Automatic");
             if(automatic!=null&&(bool?)automatic.Attribute("enabled")==true)throw new InvalidOperationException("Refuse GUI test while guest automatic cleanup is enabled.");
@@ -119,12 +121,13 @@ internal static class VmUiDriver {
     }
     internal static Process Start(string root,bool closeDuringEntry=false,bool release=false,bool chooseKeptInUi=false) {
         string folder=Path.GetDirectoryName(typeof(VmUiDriver).Assembly.Location);
-        string exe=Path.Combine(folder,release?"MemoryCare.Extreme.exe":"MemoryCare.ExtremeVmTest.exe");
+        string exe=release?Installed:Path.Combine(folder,"MemoryCare.ExtremeVmTest.exe");
+        string settingsDirectory=release?Settings:folder;Directory.CreateDirectory(settingsDirectory);
         var preferences=new ExtremePreferences();preferences.ApprovedServices.Add(VmFixtureChecks.Worker);
         preferences.WhiteImages.Add(typeof(VmUiDriver).Assembly.Location);
         if(!chooseKeptInUi)preferences.WhiteImages.Add(VmFixtureChecks.KeptImage);
         preferences.WhiteServices.Add(VmFixtureChecks.KeptService);
-        preferences.Save(Path.Combine(folder,"extreme-whitelist.xml"));
+        preferences.Save(Path.Combine(settingsDirectory,"extreme-whitelist.xml"));
         var existing=new System.Collections.Generic.HashSet<string>(RecoverySetup.Journals(),StringComparer.OrdinalIgnoreCase);
         string originalPower=ExtremeWindows.ActivePowerScheme();
         string guiHash;using(var sha=System.Security.Cryptography.SHA256.Create())using(var input=File.OpenRead(exe))guiHash=BitConverter.ToString(sha.ComputeHash(input)).Replace("-","");
@@ -144,7 +147,7 @@ internal static class VmUiDriver {
                 AutomationElement whiteList=null;
                 Wait(()=>{window=ModeWindow(process);if(window==null)return false;whiteList=window.FindFirst(TreeScope.Descendants,new AndCondition(new PropertyCondition(AutomationElement.NameProperty,"自选白名单中等图标"),new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.List)));return whiteList!=null;},15000);
                 Wait(()=>whiteList.FindFirst(TreeScope.Descendants,new AndCondition(new PropertyCondition(AutomationElement.NameProperty,Path.GetFileNameWithoutExtension(VmFixtureChecks.KeptImage)),new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem)))!=null,15000);
-                string saved=Path.Combine(folder,"extreme-whitelist.xml");if(!ExtremePreferences.Load(saved).WhiteImages.Contains(VmFixtureChecks.KeptImage))throw new InvalidOperationException("Application picker did not persist the chosen image.");
+                string saved=Path.Combine(settingsDirectory,"extreme-whitelist.xml");if(!ExtremePreferences.Load(saved).WhiteImages.Contains(VmFixtureChecks.KeptImage))throw new InvalidOperationException("Application picker did not persist the chosen image.");
                 new XDocument(new XElement("ApplicationPicker",new XAttribute("saved",true),new XAttribute("image",VmFixtureChecks.KeptImage),new XAttribute("throughRealUi",true))).Save(Path.Combine(root,"whitelist-picker-proof.xml"));
             }
             var scan=Find(window,"扫描并生成只读计划",ControlType.Button);
@@ -213,7 +216,7 @@ internal static class VmUiDriver {
         }
     }
     static AutomationElement ModeWindow(Process process) {
-        return AutomationElement.RootElement.FindFirst(TreeScope.Descendants,new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty,process.Id),new PropertyCondition(AutomationElement.NameProperty,"极限模式 · 内存清理")));
+        return AutomationElement.RootElement.FindFirst(TreeScope.Descendants,new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty,process.Id),new PropertyCondition(AutomationElement.NameProperty,"极限模式 · MemoryCare")));
     }
     internal static void CloseModeWindow(Process process,string root) {
         var window=ModeWindow(process);if(window==null)throw new InvalidOperationException("Independent mode window missing.");

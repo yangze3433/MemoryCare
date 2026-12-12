@@ -1,44 +1,12 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Linq;
-using System.Xml;
 using System.Xml.Linq;
 
 namespace MemoryCare.Extreme {
-    public sealed class ExtremePreferences {
-        public bool CloseExplorer=true,ForceApplications,StopOptionalServices=true;
-        public readonly HashSet<string> WhiteImages=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        public readonly HashSet<string> WhiteServices=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        public readonly HashSet<string> ApprovedServices=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        public ExtremePreferences Copy() {var copy=new ExtremePreferences {CloseExplorer=CloseExplorer,ForceApplications=ForceApplications,StopOptionalServices=StopOptionalServices};foreach(string path in WhiteImages)copy.WhiteImages.Add(path);foreach(string service in WhiteServices)copy.WhiteServices.Add(service);foreach(string service in ApprovedServices)copy.ApprovedServices.Add(service);return copy;}
-        public static ExtremePreferences Load(string path) {
-            var value=new ExtremePreferences();if(!File.Exists(path))return value;
-            using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)) {
-            if(input.Length>256*1024)throw new InvalidDataException("极限模式白名单过大。");
-            using(var reader=XmlReader.Create(input,new XmlReaderSettings {DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=256*1024})) {
-                var root=XDocument.Load(reader).Root;if(root==null||root.Name!="ExtremePreferences"||(string)root.Attribute("version")!="1")throw new InvalidDataException("极限模式设置无效。");
-                value.CloseExplorer=(bool?)root.Attribute("closeExplorer")??true;value.ForceApplications=(bool?)root.Attribute("forceApplications")??false;value.StopOptionalServices=(bool?)root.Attribute("stopServices")??true;
-                foreach(var item in root.Elements("Application")){string exe=(string)item;if(!Path.IsPathRooted(exe)||exe.StartsWith(@"\\")||!exe.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("白名单应用必须使用本地 EXE 完整路径。");value.WhiteImages.Add(Path.GetFullPath(exe));}
-                foreach(var item in root.Elements("Service")){string name=(string)item;if(string.IsNullOrWhiteSpace(name)||name.Length>256||name.IndexOfAny(new[]{'\\','/','\0','\r','\n'})>=0)throw new InvalidDataException("服务白名单格式无效。");value.WhiteServices.Add(name);}
-                foreach(var item in root.Elements("ApprovedService")){string name=(string)item;if(string.IsNullOrWhiteSpace(name)||name.Length>256||name.IndexOfAny(new[]{'\\','/','\0','\r','\n'})>=0)throw new InvalidDataException("服务允许名单格式无效。");value.ApprovedServices.Add(name);}
-            }
-            }
-            return value;
-        }
-        public void Save(string path) {
-            var root=new XElement("ExtremePreferences",new XAttribute("version","1"),new XAttribute("closeExplorer",CloseExplorer),new XAttribute("forceApplications",ForceApplications),new XAttribute("stopServices",StopOptionalServices),WhiteImages.OrderBy(x=>x).Select(x=>new XElement("Application",x)),WhiteServices.OrderBy(x=>x).Select(x=>new XElement("Service",x)),ApprovedServices.OrderBy(x=>x).Select(x=>new XElement("ApprovedService",x)));
-            string temporary=path+"."+Guid.NewGuid().ToString("N")+".tmp";
-            try {
-                using(var buffer=new MemoryStream()){
-                    new XDocument(root).Save(buffer);if(buffer.Length>256*1024)throw new InvalidDataException("自选设置超过 256 KB，原设置未更改。");
-                    using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None,4096,FileOptions.WriteThrough)){buffer.Position=0;buffer.CopyTo(output);output.Flush(true);}
-                }
-                Load(temporary);if(File.Exists(path))File.Replace(temporary,path,null);else File.Move(temporary,path);
-            }finally{if(File.Exists(temporary))File.Delete(temporary);}
-        }
-        public ExtremeOptions Options() {var options=new ExtremeOptions {UserSid=ExtremeWindows.CurrentSid,Session=Process.GetCurrentProcess().SessionId,OwnerPid=Process.GetCurrentProcess().Id,CloseExplorer=CloseExplorer,ForceApplications=ForceApplications,StopOptionalServices=StopOptionalServices};foreach(var image in WhiteImages)options.WhiteImages.Add(image);foreach(var service in WhiteServices)options.WhiteServices.Add(service);foreach(var service in ApprovedServices)options.ApprovedServices.Add(service);return options;}
+    public sealed partial class ExtremePreferences {
+        public ExtremeOptions Options() {var options=new ExtremeOptions {UserSid=ExtremeWindows.CurrentSid,Session=Process.GetCurrentProcess().SessionId,OwnerPid=Process.GetCurrentProcess().Id,CloseExplorer=CloseExplorer,ForceApplications=ForceApplications,StopOptionalServices=StopOptionalServices};options.WhiteImages.UnionWith(ResolvedImages());foreach(var service in WhiteServices)options.WhiteServices.Add(service);foreach(var service in ApprovedServices)options.ApprovedServices.Add(service);return options;}
     }
     public sealed class ExtremePlan {
         public readonly List<ProcessRecord> Processes;
@@ -57,10 +25,12 @@ namespace MemoryCare.Extreme {
             Dictionary<string,string> reasons;ServicesToStop=ExtremePolicy.StopOrder(Services,options,out reasons);KeepServices=reasons;
             using(var self=Process.GetCurrentProcess())Session=new ModeSession {UserSid=options.UserSid,OwnerPid=self.Id,OwnerCreation=ExtremeWindows.Creation(self.Id),OwnerImage=self.MainModule.FileName,SessionId=options.Session};
             Session.Changes.Add(new Change {Kind=ChangeKind.PowerScheme,Key="ActiveScheme",Original=ExtremeWindows.ActivePowerScheme(),Desired=ExtremeWindows.HighPerformance});
-            bool closeDesktop=Processes.Any(p=>p.Name.Equals("explorer.exe",StringComparison.OrdinalIgnoreCase)&&KeepProcesses[p.Pid]==null);
-            if(closeDesktop)Session.Changes.Add(new Change {Kind=ChangeKind.ShellRestartPolicy,Key="AutoRestartShell",Original=ExtremeWindows.ShellRestartPolicy(),Desired="0"});
+            bool closeDesktop=Processes.Any(p=>ExtremePolicy.IsSystemExplorer(p)&&KeepProcesses[p.Pid]==null);
             foreach(var service in ServicesToStop)Session.Changes.Add(new Change {Kind=ChangeKind.StopService,Key=service.Name,Original="Running",Desired="Stopped",ExpectedImage=service.Image});
-            foreach(var process in Processes.Where(p=>KeepProcesses[p.Pid]==null&&!p.Name.Equals("explorer.exe",StringComparison.OrdinalIgnoreCase)).OrderByDescending(p=>p.Creation))Session.Changes.Add(new Change {Kind=ChangeKind.CloseApplication,Key=process.Pid.ToString(),Original="Running",Desired="Closed",ProcessCreation=process.Creation,ExpectedImage=process.Image});
+            // Older application roots go first so their normal exit can release child
+            // processes before those children incur separate close timeouts.
+            foreach(var process in Processes.Where(p=>KeepProcesses[p.Pid]==null&&!p.Name.Equals("explorer.exe",StringComparison.OrdinalIgnoreCase)).OrderBy(p=>p.Creation))Session.Changes.Add(new Change {Kind=ChangeKind.CloseApplication,Key=process.Pid.ToString(),Original="Running",Desired="Closed",ProcessCreation=process.Creation,ExpectedImage=process.Image});
+            if(closeDesktop)Session.Changes.Add(new Change {Kind=ChangeKind.ShellRestartPolicy,Key="AutoRestartShell",Original=ExtremeWindows.ShellRestartPolicy(),Desired="0"});
             if(closeDesktop)Session.Changes.Add(new Change {Kind=ChangeKind.CloseExplorer,Key="Explorer",Original="Running",Desired="Stopped"});
         }
         public void Export(string path) {

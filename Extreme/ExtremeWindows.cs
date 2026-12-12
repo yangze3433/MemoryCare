@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Management;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.ServiceProcess;
@@ -24,12 +25,20 @@ namespace MemoryCare.Extreme {
         [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
         [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr handle,int kind,out byte protection,uint size,out uint returned);
         [DllImport("kernel32.dll",SetLastError=true)] static extern bool TerminateProcess(IntPtr process,uint code);
-        [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
+        [DllImport("kernel32.dll",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
         [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback,IntPtr value);
         delegate bool WindowCallback(IntPtr window,IntPtr value);
+        [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent,WindowCallback callback,IntPtr value);
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string className,string title);
+        [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window,int attribute,out int value,int size);
+        [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr window,uint objectId,ref Guid iid,[MarshalAs(UnmanagedType.Interface)]out object accessible);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out int pid);
         [DllImport("user32.dll",SetLastError=true)] static extern bool PostMessage(IntPtr window,uint message,IntPtr wParam,IntPtr lParam);
         [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window,uint command);
+        [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+        [DllImport("kernel32.dll")] static extern void SetLastError(uint error);
+        [DllImport("user32.dll",EntryPoint="GetWindowLongPtrW",SetLastError=true)] static extern IntPtr GetWindowLongPtr(IntPtr window,int index);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window,StringBuilder name,int capacity);
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window,StringBuilder text,int capacity);
@@ -62,7 +71,16 @@ namespace MemoryCare.Extreme {
             result.Verified=true;return result;
         }
         public static List<ProcessRecord> Processes(IEnumerable<ServiceRecord> services) {
-            var servicePids=new HashSet<int>(services.Where(s=>s.Pid>0).Select(s=>s.Pid));var result=new List<ProcessRecord>();
+            return ReadProcesses(new HashSet<int>(services.Where(s=>s.Pid>0).Select(s=>s.Pid)));
+        }
+        static HashSet<int> ServiceProcessIds() {
+            var result=new HashSet<int>();
+            using(var query=new ManagementObjectSearcher("SELECT ProcessId FROM Win32_Service WHERE ProcessId > 0"))
+            using(var items=query.Get())foreach(ManagementObject item in items)using(item)result.Add(Convert.ToInt32(item["ProcessId"]));
+            return result;
+        }
+        static List<ProcessRecord> ReadProcesses(ISet<int> servicePids) {
+            var result=new List<ProcessRecord>();
             using(var query=new ManagementObjectSearcher("SELECT Name,ProcessId,ParentProcessId,SessionId FROM Win32_Process"))foreach(ManagementObject item in query.Get())using(item) {
                 int pid=Convert.ToInt32(item["ProcessId"]);var record=new ProcessRecord {Pid=pid,ParentPid=Convert.ToInt32(item["ParentProcessId"]),Session=Convert.ToInt32(item["SessionId"]),Name=Convert.ToString(item["Name"]),ServiceHost=servicePids.Contains(pid)};
                 IntPtr handle=OpenProcess(0x1000,false,pid);
@@ -118,24 +136,62 @@ namespace MemoryCare.Extreme {
             catch(InvalidOperationException){return false;}catch(Win32Exception){return false;}catch(ArgumentException){return false;}
             finally {CloseHandle(handle);}
         }
+        static bool IsCloakedShellHelper(IntPtr window,string kind,int pid) {
+            if(kind!="ThumbnailDeviceHelperWnd"&&kind!="ApplicationFrameWindow")return false;
+            int cloaked;if(DwmGetWindowAttribute(window,14,out cloaked,4)!=0||cloaked==0)return false;
+            var title=new StringBuilder(256);GetWindowText(window,title,title.Capacity);if(title.Length!=0)return false;
+            if(kind=="ThumbnailDeviceHelperWnd") {
+                WindowRect rect;return GetWindowRect(window,out rect)&&rect.Right-rect.Left==1&&rect.Bottom-rect.Top==1;
+            }
+            // An unused Explorer-owned frame has only shell title/input children.
+            // A frame hosting app content or a foreign process remains protected.
+            int count=0;bool shellOnly=true;
+            EnumChildWindows(window,delegate(IntPtr child,IntPtr unused) {
+                int owner;GetWindowThreadProcessId(child,out owner);var name=new StringBuilder(256);
+                if(owner!=pid||GetClassName(child,name,name.Capacity)==0||(name.ToString()!="ApplicationFrameTitleBarWindow"&&name.ToString()!="ApplicationFrameInputSinkWindow")){shellOnly=false;return false;}
+                count++;return true;
+            },IntPtr.Zero);
+            return shellOnly&&count>0;
+        }
+        static object AccessibleProperty(object accessible,string name,params object[] indexes) {
+            return accessible.GetType().InvokeMember(name,BindingFlags.GetProperty,null,accessible,indexes);
+        }
+        static bool IsEmptyCachedCopyWindow(IntPtr window) {
+            IntPtr content=FindWindowEx(window,IntPtr.Zero,"DirectUIHWND",null);
+            if(content==IntPtr.Zero||FindWindowEx(window,content,"DirectUIHWND",null)!=IntPtr.Zero)return false;
+            Guid iid=new Guid("618736e0-3c3d-11cf-810c-00aa00389b71");object panel;
+            int error=AccessibleObjectFromWindow(content,0xFFFFFFFC,ref iid,out panel);
+            if(error!=0||panel==null)throw new ChangeSkippedException("无法核实文件操作窗口内容，保留桌面。");
+            try {
+                // The cached empty panel contains only its Details button. A
+                // transfer, pause, error, or confirmation adds other content.
+                if(Convert.ToInt32(AccessibleProperty(panel,"accRole",0))!=18||Convert.ToInt32(AccessibleProperty(panel,"accChildCount"))!=1)return false;
+                object button=AccessibleProperty(panel,"accChild",1);if(button==null)return false;
+                try {
+                    string name=Convert.ToString(AccessibleProperty(button,"accName",0));
+                    return Convert.ToInt32(AccessibleProperty(button,"accRole",0))==43&&Convert.ToInt32(AccessibleProperty(button,"accChildCount"))==0&&(name=="详细信息"||name=="More details");
+                }finally{Marshal.ReleaseComObject(button);}
+            }finally{Marshal.ReleaseComObject(panel);}
+        }
         static void RequireIdleExplorer(IntPtr handle,int pid) {
-            IoCounters before,after;if(!GetProcessIoCounters(handle,out before))throw new ChangeSkippedException("无法核实资源管理器的文件活动，保留桌面。");
+            IoCounters before,after;
             string busy=null;
             bool enumerated=EnumWindows(delegate(IntPtr window,IntPtr unused){
                 int owner;GetWindowThreadProcessId(window,out owner);if(owner!=pid)return true;
                 var name=new StringBuilder(256);
                 if(GetClassName(window,name,name.Capacity)==0){busy="窗口状态无法核实";return false;}
                 string kind=name.ToString();
-                // Explorer caches a hidden window after completion. Only an exact
-                // completed caption plus hidden state may bypass this dialog check;
-                // active, minimized and unrecognized states remain protected.
+                // Hidden completed windows and a positively inspected empty
+                // cached panel are idle. Transfers and unknown dialogs still block.
                 if(kind=="OperationStatusWindow"){
                     var title=new StringBuilder(128);GetWindowText(window,title,title.Capacity);
                     if(!IsWindowVisible(window)&&Regex.IsMatch(title.ToString(),@"^\s*(?:已完成\s*100\s*%|100\s*%\s*complete)\s*$",RegexOptions.IgnoreCase))return true;
+                    if(!IsWindowVisible(window)&&(title.ToString()=="进度"||title.ToString()=="Progress")&&IsEmptyCachedCopyWindow(window))return true;
                     busy="存在文件操作窗口（"+kind+"）";return false;
                 }
                 if(!IsWindowVisible(window))return true;
                 if(new[]{"Progman","WorkerW","Shell_TrayWnd","Shell_SecondaryTrayWnd","CabinetWClass","ExploreWClass","EdgeUiInputTopWndClass"}.Contains(kind,StringComparer.Ordinal))return true;
+                if(IsCloakedShellHelper(window,kind,pid))return true;
                 WindowRect rectangle;
                 // Explorer also owns zero-area message/listener windows. They have
                 // no interactive surface; normal dialogs still fail closed.
@@ -143,40 +199,94 @@ namespace MemoryCare.Extreme {
                 busy="存在对话框或其他活动窗口（"+kind+"）";return false;
             },IntPtr.Zero);
             if(busy!=null||!enumerated)throw new ChangeSkippedException("资源管理器"+(busy??"窗口检查失败")+"，保留桌面。");
+            // Accessibility inspection itself may load Explorer resources. Measure
+            // activity after those synchronous queries have completed.
+            if(!GetProcessIoCounters(handle,out before))throw new ChangeSkippedException("无法核实资源管理器的文件活动，保留桌面。");
             System.Threading.Thread.Sleep(300);
             if(!GetProcessIoCounters(handle,out after)||after.ReadBytes!=before.ReadBytes||after.WriteBytes!=before.WriteBytes)throw new ChangeSkippedException("资源管理器正在读写文件或活动无法核实，保留桌面。");
         }
+        static bool IsApplicationWindow(IntPtr window,int expectedPid) {
+            int pid;
+            if(window==IntPtr.Zero||GetWindowThreadProcessId(window,out pid)==0||pid!=expectedPid||
+                !IsWindowVisible(window)||!IsWindowEnabled(window)||GetWindow(window,4)!=IntPtr.Zero)return false;
+            var kind=new StringBuilder(256);
+            if(GetClassName(window,kind,kind.Capacity)==0||kind.ToString()=="#32770")return false;
+            // WS_EX_TOOLWINDOW / WS_EX_NOACTIVATE and invisible utility surfaces.
+            SetLastError(0);
+            long style=GetWindowLongPtr(window,-20).ToInt64();
+            if((style==0&&Marshal.GetLastWin32Error()!=0)||(style&0x08000080)!=0)return false;
+            WindowRect bounds;int cloaked;
+            return GetWindowRect(window,out bounds)&&bounds.Right>bounds.Left&&bounds.Bottom>bounds.Top
+                &&DwmGetWindowAttribute(window,14,out cloaked,sizeof(int))==0&&cloaked==0;
+        }
+        static IntPtr ApplicationWindow(int pid) {
+            IntPtr main;
+            try {using(var process=Process.GetProcessById(pid))main=process.MainWindowHandle;}
+            catch(ArgumentException){return IntPtr.Zero;}
+            catch(InvalidOperationException){return IntPtr.Zero;}
+            if(!IsApplicationWindow(main,pid))return IntPtr.Zero;
+            bool unique=EnumWindows(delegate(IntPtr other,IntPtr unused) {
+                return other==main||!IsApplicationWindow(other,pid);
+            },IntPtr.Zero);
+            return unique?main:IntPtr.Zero;
+        }
         static void CloseMatching(ProcessRecord expected,bool force,ExtremeOptions options,ISet<int> closure) {
-            IntPtr handle=OpenProcess(0x101001,false,expected.Pid);if(handle==IntPtr.Zero)throw new ChangeSkippedException("无法取得最小的关闭权限，保持运行。");
+            IntPtr handle=OpenProcess(force?0x101001u:0x101000u,false,expected.Pid);if(handle==IntPtr.Zero)throw new ChangeSkippedException("无法取得最小的关闭权限，保持运行。");
             try {
                 var actual=ReadIdentity(handle,expected.Pid);actual.ServiceHost=expected.ServiceHost;
                 if(!actual.Verified||actual.Creation!=expected.Creation||!actual.Image.Equals(expected.Image,StringComparison.OrdinalIgnoreCase)||ExtremePolicy.ProcessKeepReason(actual,options,closure)!=null)throw new ChangeSkippedException("执行前身份或保护条件已变化，保持运行。");
-                bool explorer=actual.Name.Equals("explorer.exe",StringComparison.OrdinalIgnoreCase);if(explorer)RequireIdleExplorer(handle,actual.Pid);
-                bool windowSeen=false;EnumWindows(delegate(IntPtr window,IntPtr unused){int pid;GetWindowThreadProcessId(window,out pid);if(pid==actual.Pid){
-                    if(explorer){if(!IsWindowVisible(window))return true;var kind=new StringBuilder(256);if(GetClassName(window,kind,kind.Capacity)==0)return true;if(kind.ToString()!="CabinetWClass"&&kind.ToString()!="ExploreWClass")return true;}
-                    windowSeen=true;PostMessage(window,0x10,IntPtr.Zero,IntPtr.Zero);
-                }return true;},IntPtr.Zero);
-                if(windowSeen&&WaitForSingleObject(handle,5000)==0)return;
-                if(!force)throw new ChangeSkippedException("应用没有退出，未授权强制结束，保持运行。");
-                if(WaitForSingleObject(handle,0)==0)return;
-                var finalIdentity=ReadIdentity(handle,expected.Pid);finalIdentity.ServiceHost=Services().Any(s=>s.Pid==expected.Pid);
-                if(!finalIdentity.Verified||finalIdentity.Creation!=expected.Creation||!finalIdentity.Image.Equals(expected.Image,StringComparison.OrdinalIgnoreCase)||ExtremePolicy.ProcessKeepReason(finalIdentity,options,closure)!=null)throw new ChangeSkippedException("等待退出期间目标进入保护状态，取消强制结束。");
-                if(actual.Name.Equals("explorer.exe",StringComparison.OrdinalIgnoreCase))RequireIdleExplorer(handle,actual.Pid);
+                bool explorer=ExtremePolicy.IsSystemExplorer(actual),closeRequested=false;
+                IntPtr main=IntPtr.Zero;
+                if(explorer) {
+                    RequireIdleExplorer(handle,actual.Pid);
+                    EnumWindows(delegate(IntPtr window,IntPtr unused){
+                        int pid;GetWindowThreadProcessId(window,out pid);
+                        if(pid!=actual.Pid||!IsWindowVisible(window))return true;
+                        var kind=new StringBuilder(256);
+                        if(GetClassName(window,kind,kind.Capacity)>0&&(kind.ToString()=="CabinetWClass"||kind.ToString()=="ExploreWClass"))
+                            closeRequested|=PostMessage(window,0x10,IntPtr.Zero,IntPtr.Zero);
+                        return true;
+                    },IntPtr.Zero);
+                } else {
+                    main=ApplicationWindow(actual.Pid);
+                    if(!IsApplicationWindow(main,actual.Pid)||WaitForSingleObject(handle,0)!=258)
+                        throw new ChangeSkippedException("没有可确认的单一可见主窗口，未发送关闭请求。");
+                    if(!PostMessage(main,0x10,IntPtr.Zero,IntPtr.Zero))
+                        throw new ChangeSkippedException("Windows 未接受主窗口关闭请求。");
+                    closeRequested=true;
+                }
+                uint wait=WaitForSingleObject(handle,closeRequested?5000u:0u);
+                if(wait==0)return;
+                if(wait!=258)throw new Win32Exception(Marshal.GetLastWin32Error(),"无法确认退出结果，停止后续操作。");
+                if(!force||(!explorer&&ApplicationWindow(actual.Pid)!=main))
+                    throw new ApplicationStillRunningException("已请求主窗口退出，进程仍在运行。未强制结束，窗口可能已经关闭。");
+                var finalIdentity=ReadIdentity(handle,expected.Pid);finalIdentity.ServiceHost=ServiceProcessIds().Contains(expected.Pid);
+                if(!finalIdentity.Verified||finalIdentity.Creation!=expected.Creation||!finalIdentity.Image.Equals(expected.Image,StringComparison.OrdinalIgnoreCase)||ExtremePolicy.ProcessKeepReason(finalIdentity,options,closure)!=null) {
+                    if(!explorer)throw new ApplicationStillRunningException("已请求退出。目标进入保护状态，未强制结束。");
+                    throw new ChangeSkippedException("等待退出期间目标进入保护状态，取消强制结束。");
+                }
+                if(explorer)RequireIdleExplorer(handle,actual.Pid);
+                else if(!IsApplicationWindow(main,actual.Pid))throw new ApplicationStillRunningException("主窗口状态变化，已请求退出，未强制结束。");
                 Check(TerminateProcess(handle,0));if(WaitForSingleObject(handle,5000)!=0)throw new InvalidOperationException("目标进程未确认退出。");
             }finally {CloseHandle(handle);}
         }
         public static void CloseApplication(Change change,ExtremeOptions options) {
-            var services=Services();var all=Processes(services);var target=all.SingleOrDefault(p=>p.Pid==int.Parse(change.Key));
+            int pid=int.Parse(change.Key);
+            if(!Alive(pid,change.ProcessCreation))throw new ChangeSkippedException("原目标已退出、身份变化或无法核实，保持现状。");
+            var all=ReadProcesses(ServiceProcessIds());var target=all.SingleOrDefault(p=>p.Pid==pid);
             if(target==null||target.Creation!=change.ProcessCreation||!target.Image.Equals(change.ExpectedImage,StringComparison.OrdinalIgnoreCase))throw new ChangeSkippedException("原目标已经退出或身份变化。");
+            if(ExtremePolicy.IsSystemExplorer(target))throw new ChangeSkippedException("桌面不能通过普通应用入口关闭。");
             CloseMatching(target,options.ForceApplications,options,ExtremePolicy.WhiteProcessClosure(all,options));
         }
         public static void CloseExplorer(ExtremeOptions options) {
-            var services=Services();var all=Processes(services);var closure=ExtremePolicy.WhiteProcessClosure(all,options);
-            var targets=all.Where(p=>p.Name.Equals("explorer.exe",StringComparison.OrdinalIgnoreCase)&&p.Session==options.Session&&p.Sid==options.UserSid).ToArray();
+            var all=ReadProcesses(ServiceProcessIds());var closure=ExtremePolicy.WhiteProcessClosure(all,options);
+            var targets=all.Where(p=>ExtremePolicy.IsSystemExplorer(p)&&p.Session==options.Session&&p.Sid==options.UserSid).ToArray();
+            int desktopPid;GetWindowThreadProcessId(GetShellWindow(),out desktopPid);
+            if(!targets.Any(p=>p.Pid==desktopPid)||targets.Any(p=>ExtremePolicy.ProcessKeepReason(p,options,closure)!=null))
+                throw new ChangeSkippedException("无法核实当前桌面或存在受保护的资源管理器实例，保留桌面。");
             // Inspect the entire shell set before closing any instance. A separate
             // Explorer process may own the user's copy dialog.
             foreach(var record in targets){IntPtr handle=OpenProcess(0x1000,false,record.Pid);if(handle==IntPtr.Zero)throw new ChangeSkippedException("无法检查全部资源管理器实例，保留桌面。");try{RequireIdleExplorer(handle,record.Pid);}finally{CloseHandle(handle);}}
-            int desktopPid;GetWindowThreadProcessId(GetShellWindow(),out desktopPid);
             // Keep the desktop until every folder instance has completed its
             // checks. A later skipped folder must not leave a closed desktop
             // attached to a Skipped (rather than Applied) recovery record.
