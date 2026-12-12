@@ -22,9 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build both editions
-        run: |
-          ./build.ps1
-          ./Extreme/build-preview.ps1 -ForRelease
+        run: ./build.ps1
       - name: Run restricted regressions
         run: ./scripts/Test.ps1
       - name: Package binaries

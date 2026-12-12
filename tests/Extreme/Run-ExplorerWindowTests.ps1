@@ -4,7 +4,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-if(-not $AssemblyPath){$AssemblyPath=Join-Path $root 'MemoryCare.Extreme.exe'}
+if(-not $AssemblyPath){$AssemblyPath=Join-Path $root 'artifacts\bin\MemoryCare.Extreme.exe'}
 $AssemblyPath=(Resolve-Path -LiteralPath $AssemblyPath).Path
 $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
 if(Test-Path -LiteralPath $OutputDirectory){throw 'Use a fresh dedicated test directory.'}

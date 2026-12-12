@@ -1,0 +1,61 @@
+name: 故障报告
+description: 反馈异常、清理结果、程序保护或恢复问题
+title: "[问题] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先搜索已有问题。涉及权限或隐私的安全问题请使用[私密报告](https://github.com/yangze3433/MemoryCare/security/advisories/new)。
+        无需为复现问题再次关闭应用或执行极限模式。
+  - type: input
+    id: version
+    attributes:
+      label: MemoryCare 和 Windows 版本
+      placeholder: 例如 2.0.1 Preview 2，Windows 11 x64
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: 使用方式
+      options:
+        - 安装版 · 普通权限
+        - 安装版 · 管理员权限
+        - 便携版 · 常态版
+        - 便携版 · 完整版
+        - 源码构建或其他
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出现问题的功能
+      options:
+        - 安装、启动或提权
+        - 普通清理或一键安全清理
+        - 定时或阈值清理
+        - 白名单、程序保护或输入法
+        - 极限模式或恢复
+        - 仪表盘、记录或其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 操作步骤
+      description: 选择了哪个入口？使用了哪些选项？
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期和实际结果
+      description: 若涉及清理效果，可附清理前、完成时及一分钟后的可用内存。若涉及恢复，请说明还未恢复的项目。
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 脱敏后的提示或截图
+      description: 请遮盖用户名、私人路径、进程列表、白名单和凭据。不要粘贴原始配置或恢复记录。

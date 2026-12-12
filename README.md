@@ -1,71 +1,100 @@
-# MemoryCare
+<p align="center">
+  <img src="docs/images/memorycare.png" width="88" height="88" alt="">
+</p>
+<h1 align="center">MemoryCare</h1>
+<p align="center">Windows 内存整理工具 · 先保护正在用的程序，再观察清理后的变化</p>
+<p align="center">
+  <a href="https://github.com/yangze3433/MemoryCare/actions/workflows/build.yml"><img src="https://github.com/yangze3433/MemoryCare/actions/workflows/build.yml/badge.svg?branch=main" alt="Windows 构建与测试"></a>
+  <a href="https://github.com/yangze3433/MemoryCare/releases/tag/v2.0.1-preview.2"><img src="https://img.shields.io/badge/release-2.0.1%20Preview%202-00766b" alt="2.0.1 Preview 2"></a>
+  <img src="https://img.shields.io/badge/Windows-x64-2463a6" alt="Windows x64">
+  <img src="https://img.shields.io/badge/.NET%20Framework-4.8-6150a5" alt=".NET Framework 4.8">
+</p>
+<p align="center">
+  <a href="https://github.com/yangze3433/MemoryCare/releases/download/v2.0.1-preview.2/MemoryCare-x64.msi"><strong>下载安装包</strong></a> ·
+  <a href="https://github.com/yangze3433/MemoryCare/releases/download/v2.0.1-preview.2/MemoryCare-Windows-x64.zip">下载便携包</a> ·
+  <a href="docs/usage.md">使用指南</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
+  <a href="docs/README.en.md">English</a>
+</p>
 
-Windows x64 内存整理工具，使用 C#、WinForms 与 .NET Framework。提供三个内存仪表盘、普通清理、一键安全清理、定时和阈值清理、程序保护名单、清理记录，以及独立的极限模式入口。
+MemoryCare 可以按需、定时或在内存占用持续偏高时整理后台应用的工作集。你可以指定要保留的程序，在清理记录里看哪些操作被跳过，以及 **60 秒后还有多少可用内存**。
 
-## 下载 2.0.1 Preview 2
+<p align="center">
+  <img src="docs/images/home.png" width="880" alt="MemoryCare 首页，显示物理内存、提交量、系统文件缓存及两个清理入口">
+</p>
 
-[Windows x64 安装包](https://github.com/yangze3433/MemoryCare/releases/download/v2.0.1-preview.2/MemoryCare-x64.msi) · [两版程序和说明](https://github.com/yangze3433/MemoryCare/releases/download/v2.0.1-preview.2/MemoryCare-Windows-x64.zip) · [版本说明与校验值](https://github.com/yangze3433/MemoryCare/releases/tag/v2.0.1-preview.2)
+## 第一次使用
 
-安装包和程序尚未签名。下载后可用 `Get-FileHash .\MemoryCare-x64.msi -Algorithm SHA256` 核对版本页面的校验值。安装后从开始菜单打开 MemoryCare，默认使用普通权限。需要每次启动时请求管理员权限，可为安装目录中的 `MemoryCare.Extreme.exe` 创建桌面快捷方式，在“属性 → 快捷方式 → 高级”勾选“用管理员身份运行”。Windows 仍会按系统设置显示权限提示。
+| 你想做什么 | 下载与启动 |
+| --- | --- |
+| 先试用，整理后台应用的工作集 | 解压 [便携包 ZIP](https://github.com/yangze3433/MemoryCare/releases/download/v2.0.1-preview.2/MemoryCare-Windows-x64.zip)，直接运行 `MemoryCare.exe`。 |
+| 整理系统缓存或使用极限模式 | 安装 [Windows x64 版 MSI](https://github.com/yangze3433/MemoryCare/releases/download/v2.0.1-preview.2/MemoryCare-x64.msi)，从开始菜单打开完整版。需要时点击 **提升权限**。 |
 
-## 使用
+当前发布的是 [2.0.1 Preview 2](https://github.com/yangze3433/MemoryCare/releases/tag/v2.0.1-preview.2)，需要 Windows x64 和 .NET Framework 4.8。安装包及程序尚未签名，请先[核对 SHA256](docs/usage.md#下载与校验)。旧版用户请先[迁移白名单](docs/usage.md#从旧版迁移)。
 
-解压 Windows x64 预览包，运行 `MemoryCare.exe` 使用常态模式，运行 `MemoryCare.Extreme.exe` 使用包含独立极限入口的完整版。普通权限可整理符合条件的应用工作集。需要系统缓存操作或执行极限模式时，请先从可信来源获取并核对安装包，运行 `MemoryCare-x64.msi` 安装到 `Program Files\MemoryCare`，再点击“提升权限”。程序会检查安装位置和文件权限。请勿直接以管理员身份运行解压目录中的程序。
+1. 进入 **程序保护 → 程序列表**，把需要一直保留的应用加入保护名单并保存。
+2. 回到 **首页**，先运行 **一键安全清理**。展开详情查看实际执行和跳过的项目。
+3. 打开 **清理记录**，等观察结束后比较即时结果与一分钟后的变化。期间启动下一轮会提前结束上一次观察。
 
-上一轮清理结束满 **5 秒** 后可以再次清理。普通清理、一键安全清理、手动项目、选中工作集、保守计划和测试清理共用间隔。已整理的同一进程仍有 5 分钟冷却。自动清理默认关闭，独立的定时、阈值持续时间和冷却设置保持有效。若需要自动执行系统项目，每次在管理员模式打开后需重新保存规则并确认。
+## 怎样选择清理方式
 
-首页的三个仪表盘显示物理内存、系统提交量和系统文件缓存。“自动规则”直达定时与阈值设置。点击下列任一清理按钮后可展开执行详情，最近五次可在“清理记录”查看。
+| 入口 | 对应用的影响 | 管理员权限下的额外操作 |
+| --- | --- | --- |
+| 一键安全清理 | 每批最多选取 10 个合格后台进程，不关闭应用 | 请求回收最低优先级待机页 |
+| 普通清理 | 按工作集从大到小检查合格后台进程，不关闭应用 | 整理系统文件缓存工作集、最低优先级待机页、修改后的文件缓存、注册表缓存，合并相同内存页 |
+| 自动规则 | 默认关闭。可按时间、阈值或任一条件触发，空闲后执行 | 自动系统项目需在当前管理员会话中确认 |
+| 极限模式 | 独立入口，可先生成只读计划，执行时可能关闭应用 | 按计划临时停止可选服务、关闭资源管理器，退出时尝试恢复 |
 
-- **普通清理**按工作集从大到小检查符合条件的后台进程，随后请求整理系统文件缓存工作集、回收最低优先级待机页、将就绪的本地固定盘上的修改文件缓存写回磁盘、协调注册表缓存、合并相同内存页。这五项操作作用于全系统，需要管理员权限，可能带来短时磁盘读写或缓存重建。
-- **一键安全清理**保留原有范围，每批最多检查 10 个合格后台进程，随后请求回收最低优先级待机页。两个入口都能在普通权限下整理合格应用，界面会列出因权限或运行条件跳过的项目。
+两轮清理至少间隔 **5 秒**，同一进程仍有 **5 分钟**冷却。白名单保护逐进程操作，系统共享缓存无法按应用排除。工作集缩小后，应用再次访问数据时可能重新占用内存。
 
-两个入口都逐进程检查身份、前台活动、CPU、I/O 和冷却时间。可在“程序保护 → 程序列表”按名称保护应用，完整版还会在极限模式中保存按完整路径匹配的白名单。当前用户的两个版本共享这些设置，跳过受保护应用的工作集及进程树中仍能识别的子进程。勾选“仅处理允许名单”时，候选还必须匹配已保存的允许路径。全局缓存由所有应用共享，无法按应用排除。两个入口的执行记录分别显示可用物理内存和系统已提交量的前后值。
+> [!WARNING]
+> 开启极限模式前请保存工作并检查只读计划。退出时会尝试恢复桌面、服务与系统设置，已关闭的普通应用不会自动重开。强制结束可能造成未保存内容丢失。请先阅读[极限模式与恢复](docs/usage.md#极限模式与恢复)。
 
-测试模式可逐项请求应用工作集、修改后的页面列表、最低优先级或全部待机列表、系统文件缓存工作集、修改后的文件缓存、注册表缓存和内存页面合并。全局缓存操作会影响所有应用，可能造成缓存重建和磁盘读写。
+<details>
+<summary>查看自动规则和极限模式界面</summary>
 
-极限模式每次打开都显示风险提示，执行前另行确认。根据用户选择，它可能关闭普通应用、停止可选服务或隐藏桌面。退出时尝试恢复服务、系统设置与桌面，普通应用保持关闭。使用前保存工作，并先在可恢复的 Windows 虚拟机中验证。
+### 自动规则
 
-极限模式会保留输入法及其可识别的子进程。自选白名单会解析已注册应用的版本变化与目录联接。失效路径需重新选择或移除，读取异常时先修复文件并点击重新加载。强制结束普通应用的选择不会跨启动保存。手动重新打开的普通应用不会在后续巡检中再次关闭。资源管理器按独立选项处理，确认空闲后仍可能被强制关闭。
+![自动规则界面，可设置阈值、持续时间、间隔和冷却](docs/images/automation.png)
 
-可用内存增加包含系统和其他应用活动，请求完成不代表净释放量或性能提升。当前预览版未进行代码签名。
+### 极限模式
 
-## 构建
+![极限模式的默认白名单和扫描入口](docs/images/extreme.png)
 
-需要 Windows x64 和 .NET Framework 4.8。使用 Windows PowerShell，在仓库根目录执行。
+</details>
+
+## 常见问题
+
+**物理内存降了，为什么虚拟内存没跟着降？**
+
+第二个仪表盘显示系统提交量。应用可以减少驻留在物理内存中的页面，同时保留原来的内存分配。两项不能相加计算释放量。[读懂三个仪表盘](docs/usage.md#读懂三个仪表盘)
+
+**自动规则到了时间却没有执行？**
+
+检查键鼠空闲时间、全屏状态、CPU 占用和冷却时间。勾选“仅在达到阈值时清理”后，定时触发也要满足内存阈值。[查看触发示例](docs/usage.md#自动清理)
+
+**能默认用管理员身份启动吗？**
+
+可以。安装后为完整版创建快捷方式，在快捷方式的高级属性中设置。Windows 仍会按系统设置请求确认。[启动与权限](docs/usage.md#启动与权限)
+
+## 从源码构建
+
+在仓库根目录打开 Windows PowerShell，执行下列命令。两个版本会输出到 `artifacts\bin`。
 
 ```powershell
-./build.ps1
-./Extreme/build-preview.ps1 -ForRelease
+.\build.ps1
+.\scripts\Test.ps1
 ```
 
-分别生成 `MemoryCare.exe` 和 `MemoryCare.Extreme.exe`。独立恢复组件在完整版构建时嵌入。应用使用 Windows 自带的 .NET Framework C# 编译器。生成 MSI 另需 .NET SDK 和 WiX 5.0.2。
+| 目录 | 内容 |
+| --- | --- |
+| [src](src) · [src/Extreme](src/Extreme) | WinForms 界面、内存操作、保护策略、极限模式与恢复 |
+| [tests](tests) | 受限进程、恢复模型、窗口与虚拟机测试 |
+| [scripts](scripts) | 构建、回归、WiX 安装包和发行检查 |
+| [docs](docs) | [使用指南](docs/usage.md) · [架构](docs/architecture.md) · [构建与测试](docs/development.md) · [测试记录](docs/TESTING.md) |
 
-## 验证与打包
+[贡献指南](CONTRIBUTING.md) · [报告问题](https://github.com/yangze3433/MemoryCare/issues/new/choose) · [私密报告安全问题](SECURITY.md) · [全部版本](https://github.com/yangze3433/MemoryCare/releases)
 
-```powershell
-./scripts/Test.ps1
-$env:DOTNET_ROLL_FORWARD = 'Major'
-dotnet tool install wix --version 5.0.2 --tool-path ./artifacts/wix
-./scripts/Package.ps1 -WixPath (Join-Path $PWD 'artifacts\wix\wix.exe')
-```
+## 许可
 
-CI 构建普通版和完整版，执行恢复核心模型测试及受限进程回归，对两个发行程序复测 5 秒边界、目录联接和输入法保护，输出包含 MSI 与 SHA256 清单的压缩包。CI 中的受限进程测试仅整理专用测试进程。真实系统缓存操作、交互界面以及极限恢复需要另行验证。
-
-在交互式 Windows 桌面运行界面测试时，使用全新的结果目录。
-
-```powershell
-./SandboxTests/Run-AutomationUiTests.ps1 -OutputDirectory ./artifacts/automation-ui
-./SandboxTests/Run-SimpleUiTests.ps1 -OutputDirectory ./artifacts/simple-ui
-./Extreme/Tests/Run-EntryUiTests.ps1 -OutputDirectory ./artifacts/entry-ui
-./Extreme/Tests/Run-WorkspaceUiTests.ps1 -OutputDirectory ./artifacts/workspace-ui
-```
-
-本地测试覆盖与限制见 [测试记录](TESTING.md)。后续 CI 构建产物的测试范围以对应 Actions 日志为准。
-
-## 配置与贡献
-
-用户配置位于 `%LOCALAPPDATA%\MemoryCare` 下的 `preferences.xml` 和 `extreme-whitelist.xml`。从旧版迁移时请关闭程序，备份并核对旧版目录下的两个文件，再将可信的副本放到该目录。启动后请在白名单与只读计划中确认保护内容。这些文件以及恢复会话、虚拟机凭据和测试日志均被 Git 忽略。
-
-提交问题时请提供版本、系统版本、复现步骤及脱敏后的错误信息。修改代码后运行构建和测试，通过 Pull Request 提交。修改恢复流程时请说明真实虚拟机验证范围。
-
-本仓库暂未授予开源许可证。公开可见不代表获得使用、修改或再分发的许可。
+本仓库公开源码，尚未授予开源许可证。如需修改或再分发，请先取得作者许可。

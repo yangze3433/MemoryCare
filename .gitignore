@@ -10,6 +10,10 @@
 *.vhdx
 *.iso
 *.png
+!/docs/images/memorycare.png
+!/docs/images/home.png
+!/docs/images/automation.png
+!/docs/images/extreme.png
 **/preferences.xml
 **/extreme-whitelist.xml
 **/network-proxy.txt
